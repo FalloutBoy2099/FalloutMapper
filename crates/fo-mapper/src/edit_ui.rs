@@ -38,10 +38,11 @@ pub(crate) enum Tool {
     Room,
     Wall,
     Spatial,
+    Measure,
 }
 
 impl Tool {
-    pub(crate) const ALL: [(Tool, &'static str); 11] = [
+    pub(crate) const ALL: [(Tool, &'static str); 12] = [
         (Tool::Select, "Sélection"),
         (Tool::Floor, "Sols"),
         (Tool::Roof, "Toits"),
@@ -53,6 +54,7 @@ impl Tool {
         (Tool::Room, "Pièce"),
         (Tool::Wall, "Murs"),
         (Tool::Spatial, "Script spatial"),
+        (Tool::Measure, "Mesure"),
     ];
 }
 
@@ -74,6 +76,8 @@ pub(crate) struct EditState {
     pub(crate) undo_labels: Vec<&'static str>,
     /// Sélection verrouillée : un clic, un rectangle ou Échap ne la change plus (seuls le déplacement et les propriétés restent possibles).
     pub(crate) selection_locked: bool,
+    /// Outil « Mesure » : hexagone de départ et, une fois posé, d'arrivée.
+    pub(crate) measure: Option<(u32, Option<u32>)>,
     pub(crate) redo_labels: Vec<&'static str>,
     pub dirty: bool,
     pub brush_tile: u16,
@@ -126,6 +130,7 @@ impl Default for EditState {
             redo: Vec::new(),
             undo_labels: Vec::new(),
             selection_locked: false,
+            measure: None,
             redo_labels: Vec::new(),
             dirty: false,
             brush_tile: 2,

@@ -75,10 +75,11 @@ pub(crate) enum KeyAction {
     History,
     Options,
     LockSelection,
+    CommandPalette,
 }
 
 impl KeyAction {
-    pub(crate) const COUNT: usize = 19;
+    pub(crate) const COUNT: usize = 20;
     pub(crate) const ALL: [KeyAction; Self::COUNT] = [
         KeyAction::Fit,
         KeyAction::Home,
@@ -99,6 +100,7 @@ impl KeyAction {
         KeyAction::History,
         KeyAction::Options,
         KeyAction::LockSelection,
+        KeyAction::CommandPalette,
     ];
 
     fn index(self) -> usize {
@@ -131,6 +133,7 @@ impl KeyAction {
             "pref_key_history",
             "pref_key_options",
             "pref_key_lock_selection",
+            "pref_key_command_palette",
         ][self.index()]
     }
 
@@ -155,12 +158,13 @@ impl KeyAction {
             "Historique",
             "Options",
             "Verrouiller la sélection",
+            "Palette de commandes",
         ][self.index()]
     }
 
     fn default_key(self) -> egui::Key {
         use egui::Key::*;
-        [F, Home, R, P, Z, Y, S, J, A, D, N, W, B, E, K, G, H, Comma, L][self.index()]
+        [F, Home, R, P, Z, Y, S, J, A, D, N, W, B, E, K, G, H, Comma, L, P][self.index()]
     }
 }
 

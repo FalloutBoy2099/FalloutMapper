@@ -52,6 +52,8 @@ mod select_ops;
 mod selection;
 mod selftest;
 mod shot;
+mod command_palette;
+mod measure_ui;
 mod spatial_ui;
 mod split;
 mod stamp_ui;

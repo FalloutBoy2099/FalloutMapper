@@ -55,6 +55,7 @@ impl MapperApp {
             Tool::Room => self.room_panel(ui),
             Tool::Wall => self.wall_panel(ui),
             Tool::Spatial => self.spatial_panel(ui),
+            Tool::Measure => self.measure_panel(ui),
             Tool::Blocker => {
                 ui.label(crate::i18n::t("Glissez un rectangle sur la carte : des bloqueurs de défilement sont posés sur son contour."));
             }

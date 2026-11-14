@@ -218,6 +218,84 @@ pub fn route(
     None
 }
 
+/// Comme `route`, mais seulement le long des deux axes du sol (pas diagonaux) et en évitant les virages : un chemin de quelques segments droits
+/// plutôt qu'un escalier. `None` si aucun tel chemin n'existe.
+pub fn route_straight(from: u32, targets: &HashSet<u32>, blocked: &HashSet<u32>, area: &Area) -> Option<Vec<u32>> {
+    use std::cmp::Reverse;
+    use std::collections::{BinaryHeap, HashMap};
+    const TURN: u32 = 6;
+    if targets.contains(&from) {
+        return Some(vec![from]);
+    }
+    // Les quatre pas le long des colonnes et des lignes d'hexagones : ce sont les axes des cases de sol (une case = 2 × 2 hexagones).
+    let diag = |h: u32| -> Vec<(u8, u32)> {
+        let (c, r) = geom::hex_col_row(h);
+        let mut v = Vec::with_capacity(4);
+        if c + 1 < geom::HEX_GRID_WIDTH {
+            v.push((0u8, hex_at(c + 1, r)));
+        }
+        if c > 0 {
+            v.push((1, hex_at(c - 1, r)));
+        }
+        v.push((2, hex_at(c, r + 1)));
+        if r > 0 {
+            v.push((3, hex_at(c, r - 1)));
+        }
+        v
+    };
+    let mut best: HashMap<(u32, u8), u32> = HashMap::new();
+    let mut prev: HashMap<(u32, u8), (u32, u8)> = HashMap::new();
+    let mut heap = BinaryHeap::new();
+    for d in 0..4u8 {
+        best.insert((from, d), 0);
+        heap.push(Reverse((0u32, from, d)));
+    }
+    while let Some(Reverse((cost, h, d))) = heap.pop() {
+        if best.get(&(h, d)).is_some_and(|&b| b < cost) {
+            continue;
+        }
+        if targets.contains(&h) {
+            let mut path = vec![h];
+            let mut cur = (h, d);
+            while let Some(&p) = prev.get(&cur) {
+                path.push(p.0);
+                cur = p;
+            }
+            path.reverse();
+            return Some(path);
+        }
+        for (nd, n) in diag(h) {
+            if !area.contains(n) || (blocked.contains(&n) && !targets.contains(&n)) {
+                continue;
+            }
+            let c = cost + 1 + if nd == d { 0 } else { TURN };
+            if best.get(&(n, nd)).is_none_or(|&b| c < b) {
+                best.insert((n, nd), c);
+                prev.insert((n, nd), (h, d));
+                heap.push(Reverse((c, n, nd)));
+            }
+        }
+    }
+    None
+}
+
+/// Route en deux segments droits (d'abord le long des colonnes d'hexagones, puis des lignes), comme les rues des cartes du jeu : elle donne des
+/// bandes droites de cases de sol au lieu d'un escalier. `None` si elle sort de la zone.
+pub fn axis_route(from: u32, to: u32, area: &Area) -> Option<Vec<u32>> {
+    let ((c0, r0), (c1, r1)) = (geom::hex_col_row(from), geom::hex_col_row(to));
+    let mut path = vec![from];
+    let (mut c, mut r) = (c0, r0);
+    while c != c1 {
+        c = if c < c1 { c + 1 } else { c - 1 };
+        path.push(hex_at(c, r));
+    }
+    while r != r1 {
+        r = if r < r1 { r + 1 } else { r - 1 };
+        path.push(hex_at(c, r));
+    }
+    path.iter().all(|&h| area.contains(h)).then_some(path)
+}
+
 /// Hexagones d'un rectangle, agrandi de `grow` de chaque côté.
 fn rect_hexes(a: &Area, grow: u32) -> impl Iterator<Item = u32> + use<> {
     let (c0, r0) = (a.c0.saturating_sub(grow), a.r0.saturating_sub(grow));
@@ -295,7 +373,7 @@ pub fn plan_sites(p: &Params) -> Sites {
     let mut start = center;
     for (i, e) in exits.iter().enumerate() {
         let none = HashSet::new();
-        if let Some(path) = route(e.inner, &hub, &none, &area) {
+        if let Some(path) = axis_route(e.inner, center, &area).or_else(|| route(e.inner, &hub, &none, &area)) {
             // Le départ du joueur : sur la route de la première sortie, à quelques hexagones de son arrivée.
             if i == 0 {
                 start = path[4.min(path.len() - 1)];
@@ -571,5 +649,16 @@ mod tests {
             c.min(r).min(area.c1 - c).min(area.r1 - r) < 6
         });
         assert!(near.count() >= 25);
+    }
+
+    #[test]
+    fn axis_route_makes_straight_legs() {
+        let area = Area { c0: 10, r0: 10, c1: 150, r1: 150 };
+        let (from, to) = (hex_at(40, 100), hex_at(90, 60));
+        let p = axis_route(from, to, &area);
+        eprintln!("AXIS {:?}", p.as_ref().map(|p| p.len()));
+        let p = p.expect("route");
+        assert_eq!((p[0], *p.last().unwrap()), (from, to));
+        assert!(p.windows(2).all(|w| geom::hex_distance(w[0], w[1]) == 1));
     }
 }

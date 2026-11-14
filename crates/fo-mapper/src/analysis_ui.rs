@@ -16,6 +16,8 @@ pub(crate) struct Analysis {
     pub floor: Arc<TileStats>,
     pub roof: Arc<TileStats>,
     pub walls: Arc<WallStats>,
+    /// Agencement des tuiles de chaque famille (routes : bords, angles, lignes centrales).
+    pub roads: Arc<fo_core::roads::RoadModel>,
     /// Constructions repérées dans les cartes du jeu (murs, décors, sol, toit), prêtes à être reposées.
     pub buildings: Arc<Vec<fo_core::buildings::Building>>,
     pub maps: usize,
@@ -71,6 +73,14 @@ impl MapperApp {
             let (mut floor, mut roof) = (TileStats::default(), TileStats::default());
             let mut walls = WallStats::default();
             let mut buildings = Vec::new();
+            let mut roads = fo_core::roads::RoadModel::default();
+            // Numéro de famille de chaque tuile (0 : aucune).
+            let mut wanted = vec![false];
+            let fam_of: Vec<u16> = {
+                let names = data.list("art/tiles/tiles.lst");
+                let mut ids: std::collections::HashMap<String, u16> = Default::default();
+                names.iter().enumerate().map(|(i, n)| if i < 2 { 0 } else { let f = family_of(n); if f.is_empty() { 0 } else { let next = ids.len() as u16 + 1; let n = *ids.entry(f.clone()).or_insert(next); if wanted.len() <= n as usize { wanted.resize(n as usize + 1, false); } wanted[n as usize] = f.contains("road"); n } }).collect()
+            };
             let mut read = 0;
             for f in &files {
                 if let Ok(bytes) = data.read_map_bytes(f)
@@ -79,6 +89,7 @@ impl MapperApp {
                     floor.add_map(&map, TileLayer::Floor);
                     roof.add_map(&map, TileLayer::Roof);
                     walls.add_map(&map);
+                    roads.add_map(&map, &fam_of, &wanted);
                     buildings.extend(fo_core::buildings::detect(f, &map));
                     read += 1;
                 }
@@ -89,6 +100,7 @@ impl MapperApp {
                 floor: Arc::new(floor),
                 roof: Arc::new(roof),
                 walls: Arc::new(walls),
+                roads: Arc::new(roads),
                 buildings: Arc::new(buildings),
                 maps: read,
             });

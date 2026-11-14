@@ -69,6 +69,7 @@ pub struct MapperApp {
     pub(crate) toolbar_tools: Vec<(crate::edit_ui::Tool, bool)>,
     pub(crate) toolbar_dialog: bool,
     pub(crate) fill: crate::fill_ui::FillState,
+    pub(crate) palette: crate::command_palette::PaletteState,
     pub(crate) map_list_flat: bool,
     pub(crate) map_sort_alpha: bool,
     pub(crate) map_sort_desc: bool,
@@ -197,6 +198,7 @@ impl MapperApp {
             }),
             toolbar_dialog: false,
             fill: Default::default(),
+            palette: Default::default(),
             map_list_flat: saved(KEY_MAPLIST)
                 .and_then(|s| s.parse::<u8>().ok())
                 .is_some_and(|v| v & 1 != 0),
@@ -313,6 +315,7 @@ impl MapperApp {
                 Ok("roof") => crate::edit_ui::Tool::Roof,
                 Ok("place") => crate::edit_ui::Tool::Place,
                 Ok("spatial") => crate::edit_ui::Tool::Spatial,
+                Ok("measure") => crate::edit_ui::Tool::Measure,
                 _ => crate::edit_ui::Tool::Select,
             };
         }
@@ -571,6 +574,7 @@ impl eframe::App for MapperApp {
         self.prefs_window(&ctx);
         self.profiles_window(&ctx);
         self.toolbar_window(&ctx);
+        self.palette_window(&ctx);
         self.poll_loader();
         self.poll_fusion_link();
         self.poll_tile_analysis(&ctx);

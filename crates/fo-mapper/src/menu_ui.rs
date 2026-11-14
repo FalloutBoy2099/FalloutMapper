@@ -177,6 +177,11 @@ impl MapperApp {
                 });
             });
             ui.menu_button(crate::i18n::t("Fenêtre"), |ui| {
+                if ui.add(self.menu_item("Palette de commandes", Some(crate::prefs::KeyAction::CommandPalette), true)).clicked() {
+                    ui.close();
+                    self.palette.open = true;
+                    self.palette.reset();
+                }
                 if ui.button(crate::i18n::t("Journal…")).clicked() {
                     ui.close();
                     self.log.open = true;

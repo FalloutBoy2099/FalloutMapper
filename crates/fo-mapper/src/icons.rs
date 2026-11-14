@@ -36,6 +36,7 @@ pub(crate) enum Icon {
     Preview,
     Spatial,
     Lock,
+    Measure,
 }
 
 /// Dessine `icon` dans `rect` (coordonnées normalisées 0..1 à l'intérieur d'un carré centré).
@@ -251,6 +252,13 @@ pub(crate) fn paint(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 })
                 .collect();
             p.add(Shape::convex_polygon(half, color, Stroke::NONE));
+        }
+        Icon::Measure => {
+            // Une règle : le trait en diagonale et ses graduations.
+            closed(&[(0.08, 0.7), (0.3, 0.9), (0.92, 0.3), (0.7, 0.1)]);
+            line(&[(0.26, 0.58), (0.36, 0.68)]);
+            line(&[(0.42, 0.44), (0.52, 0.54)]);
+            line(&[(0.58, 0.3), (0.68, 0.4)]);
         }
         Icon::Lock => {
             // Un cadenas : l'anse au-dessus, le corps en dessous.

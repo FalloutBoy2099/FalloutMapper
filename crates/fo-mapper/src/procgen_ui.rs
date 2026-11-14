@@ -19,6 +19,8 @@ pub(crate) struct GenState {
     pub ground: String,
     pub road: String,
     pub road_width: u32,
+    /// Poser des constructions réelles des cartes du jeu (demande l'analyse) au lieu de bâtiments synthétisés.
+    pub use_game_buildings: bool,
     /// Carte du jeu dont on apprend les décors à semer.
     pub reference: String,
     palette: Option<(String, Arc<Vec<PaletteItem>>)>,
@@ -36,6 +38,7 @@ impl Default for GenState {
             ground: String::new(),
             road: String::new(),
             road_width: 2,
+            use_game_buildings: true,
             reference: String::new(),
             palette: None,
             last: None,
@@ -218,6 +221,9 @@ impl MapperApp {
             lights: self.edit.room.lights,
             floor_stats: self.analysis.stats(fo_core::map::TileLayer::Floor).cloned(),
             roof_stats: self.analysis.stats(fo_core::map::TileLayer::Roof).cloned(),
+            road_model: self.analysis.result.as_ref().map(|r| r.roads.clone()).filter(|m| !m.is_empty()),
+            road_set: self.game.as_ref().map(|g| fo_core::roads::RoadSet::measure(&g.art, &ids(&self.procgen.road))).filter(fo_core::roads::RoadSet::is_usable).map(Arc::new),
+            buildings: if self.procgen.use_game_buildings { self.analysis.result.as_ref().map(|r| r.buildings.clone()).unwrap_or_default() } else { Default::default() },
         };
         if opts.ground.is_empty() {
             self.status = t("Choisissez une famille de sol pour la carte.").into();
@@ -352,6 +358,10 @@ impl MapperApp {
                 ui.end_row();
                 ui.label(t("Bâtiments"));
                 ui.add(egui::Slider::new(&mut p.buildings, 0..=20));
+                ui.end_row();
+                ui.label(t("Constructions"));
+                ui.add_enabled(analysed, egui::Checkbox::new(&mut self.procgen.use_game_buildings, t("Bâtiments réels des cartes du jeu")))
+                    .on_hover_text(t("Murs, portes et mobilier copiés de vraies cartes ; sinon les bâtiments sont synthétisés d'après le style des murs"));
                 ui.end_row();
                 ui.label(t("Pièces par bâtiment (au plus)"));
                 ui.add(egui::Slider::new(&mut p.max_rooms, 1..=3));

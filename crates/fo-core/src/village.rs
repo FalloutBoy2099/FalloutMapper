@@ -95,6 +95,12 @@ pub struct GenOptions {
     pub lights: bool,
     pub floor_stats: Option<Arc<TileStats>>,
     pub roof_stats: Option<Arc<TileStats>>,
+    /// Tuiles de bord de la famille de route (routes continues) ; `None` : tuiles de la famille tirées au hasard.
+    pub road_set: Option<Arc<crate::roads::RoadSet>>,
+    /// Agencement des tuiles de route appris des cartes du jeu (prioritaire sur `road_set`).
+    pub road_model: Option<Arc<crate::roads::RoadModel>>,
+    /// Constructions réelles des cartes du jeu à poser à la place des bâtiments synthétisés (vide : synthèse).
+    pub buildings: Arc<Vec<crate::buildings::Building>>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -218,6 +224,82 @@ fn close_gaps(squares: &[usize], except: &HashSet<usize>) -> Vec<usize> {
     v
 }
 
+/// Pose une construction réelle d'une carte du jeu dans l'emplacement `site` ; renvoie ses hexagones et sa porte d'entrée, ou `None` si aucune
+/// ne tient. L'entrée est la porte du bord la plus proche du coin avant ; sans porte au bord, on ouvre un passage dans le mur de devant.
+fn place_game_building(map: &mut Map, game: &GameData, o: &GenOptions, site: &crate::procgen::BuildingSite, rng: &mut Rng, counts: &mut Counts, index: usize) -> Option<(HashSet<u32>, Option<u32>)> {
+    let area = &site.reserved;
+    let (w, d) = (area.c1 - area.c0 + 1, area.r1 - area.r0 + 1);
+    // Celles qui tiennent (avec une marge d'un hexagone) et qui n'y paraissent pas perdues.
+    let fit: Vec<&crate::buildings::Building> = o.buildings.iter().filter(|b| b.cols + 2 <= w && b.rows + 2 <= d && b.cols * b.rows * 5 >= w * d * 2 && !b.pattern.variants.is_empty()).collect();
+    if fit.is_empty() {
+        return None;
+    }
+    let chosen = fit[rng.range(0, fit.len() as u32 - 1) as usize];
+    let variant = &chosen.pattern.variants[0];
+    let plan = variant.plan(crate::procgen::hex_at(area.c0 + 1, area.r0 + 1));
+    if plan.objects.is_empty() {
+        return None;
+    }
+    let (mut c0, mut c1, mut r0, mut r1) = (u32::MAX, 0, u32::MAX, 0);
+    for p in &plan.objects {
+        let (c, r) = geom::hex_col_row(p.hex);
+        (c0, c1, r0, r1) = (c0.min(c), c1.max(c), r0.min(r), r1.max(r));
+    }
+    let on_border = |h: u32| {
+        let (c, r) = geom::hex_col_row(h);
+        c == c0 || c == c1 || r == r0 || r == r1
+    };
+    let is_wall = |pid: u32| pid >> 24 == 3;
+    let door = plan
+        .objects
+        .iter()
+        .filter(|p| !is_wall(p.pro_pid) && game.proto_subtype(p.pro_pid) == Some(scenery_kind::DOOR) && on_border(p.hex))
+        .map(|p| p.hex)
+        .max_by_key(|&h| {
+            let (c, r) = geom::hex_col_row(h);
+            c + r
+        });
+    // Sans porte au bord : un passage dans le mur de devant (la pièce de mur du milieu de la dernière ligne).
+    let mut opening = None;
+    if door.is_none() {
+        let mut front: Vec<&crate::pattern::ObjectPlacement> = plan.objects.iter().filter(|p| is_wall(p.pro_pid) && geom::hex_col_row(p.hex).1 == r1).collect();
+        front.sort_by_key(|p| geom::hex_col_row(p.hex).0);
+        opening = front.get(front.len() / 2).map(|p| p.hex);
+    }
+    let _ = index;
+    for p in &plan.objects {
+        if Some(p.hex) == opening && is_wall(p.pro_pid) {
+            continue;
+        }
+        let id = map.max_object_id() + 1;
+        let Some(mut obj) = game.proto_info(p.pro_pid).and_then(|info| MapObject::from_proto(&info, p.hex, id)) else {
+            counts.missing += 1;
+            continue;
+        };
+        obj.words[word::FID] = p.frm_pid as i32;
+        obj.words[word::ORIENTATION] = p.direction as i32;
+        if let Some(f) = p.flags {
+            obj.words[word::FLAGS] = f as i32;
+        }
+        map.add_object(0, obj);
+        if is_wall(p.pro_pid) {
+            counts.placed += 1;
+        } else if game.proto_subtype(p.pro_pid) == Some(scenery_kind::DOOR) {
+            counts.doors += 1;
+        } else {
+            counts.furniture += 1;
+        }
+    }
+    for t in &plan.tiles {
+        if t.roof && o.roof.is_empty() {
+            continue;
+        }
+        map.set_tile(0, t.square as usize, if t.roof { TileLayer::Roof } else { TileLayer::Floor }, t.tile_id);
+    }
+    let footprint: HashSet<u32> = (r0..=r1).flat_map(|r| (c0..=c1).map(move |c| r * geom::HEX_GRID_WIDTH + c)).collect();
+    Some((footprint, door.or(opening)))
+}
+
 /// Remplit `map` (neuve, une élévation) d'un village complet. La carte reste cohérente : bâtiments sans chevauchement, chaque porte
 /// reliée à la route, sorties et départ sur la route, décor hors des routes et des portes.
 pub fn generate(map: &mut Map, game: &GameData, model: &StyleModel, o: &GenOptions) -> GenReport {
@@ -245,6 +327,14 @@ pub fn generate(map: &mut Map, game: &GameData, model: &StyleModel, o: &GenOptio
     let mut counts = Counts::default();
     for (i, b) in sites.buildings.iter().enumerate() {
         let seed = rng.roll() | 1;
+        // Constructions réelles des cartes du jeu : leurs murs sont exactement ceux des cartes ; si aucune ne tient dans l'emplacement,
+        // on retombe sur le bâtiment synthétisé.
+        if !o.buildings.is_empty()
+            && let Some((footprint, door)) = place_game_building(map, game, o, b, &mut rng, &mut counts, i)
+        {
+            built.push(Built { footprint, door });
+            continue;
+        }
         let opts = DecorOptions {
             door: true,
             lights: o.lights,
@@ -333,7 +423,10 @@ pub fn generate(map: &mut Map, game: &GameData, model: &StyleModel, o: &GenOptio
             .collect();
         let best = starts
             .iter()
-            .filter_map(|&s| route(s, &roads, &all_footprints, &sites.area))
+            .filter_map(|&s| {
+                // Quelques segments droits le long des axes du sol (comme les rues des cartes du jeu) ; à défaut, le plus court chemin.
+                crate::procgen::route_straight(s, &roads, &all_footprints, &sites.area).or_else(|| route(s, &roads, &all_footprints, &sites.area))
+            })
             .min_by_key(Vec::len);
         match best {
             Some(path) => {
@@ -359,15 +452,22 @@ pub fn generate(map: &mut Map, game: &GameData, model: &StyleModel, o: &GenOptio
             .filter(|s| !building_squares.contains(s))
             .collect();
     let road_squares = close_gaps(&road_squares, &building_squares);
-    fill_tiles(
-        map,
-        0,
-        TileLayer::Floor,
-        &road_squares,
-        &o.road,
-        o.floor_stats.as_deref(),
-        params.seed ^ 0xA5,
-    );
+    // Routes continues : tuile de bord là où la route s'arrête, asphalte plein ailleurs ; sans jeu de tuiles mesuré, tirage dans la famille.
+    // Chaque tronçon d'un seul tenant est posé d'après l'agencement appris des cartes du jeu ; à défaut, d'après les tuiles mesurées.
+    for (k, part) in crate::roads::components(&road_squares).iter().enumerate() {
+        let seed = params.seed ^ 0xA5 ^ (k as u64).wrapping_mul(0x9E37_79B9);
+        if let Some(model) = &o.road_model
+            && model.paint(map, 0, part, &o.road, seed)
+        {
+            continue;
+        }
+        match &o.road_set {
+            Some(set) => {
+                crate::roads::paint_roads(map, 0, part, set, seed);
+            }
+            None => fill_tiles(map, 0, TileLayer::Floor, part, &o.road, o.floor_stats.as_deref(), seed),
+        }
+    }
 
     // Sorties vers la carte du monde et bloqueurs de défilement.
     for e in &sites.exits {

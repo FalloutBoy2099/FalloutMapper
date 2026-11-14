@@ -25,6 +25,7 @@ impl Tool {
             Tool::Room => "room",
             Tool::Wall => "wall",
             Tool::Spatial => "spatial",
+            Tool::Measure => "measure",
         }
     }
 
@@ -41,6 +42,7 @@ impl Tool {
             Tool::Room => Icon::Room,
             Tool::Wall => Icon::Wall,
             Tool::Spatial => Icon::Spatial,
+            Tool::Measure => Icon::Measure,
         }
     }
 
@@ -65,6 +67,7 @@ impl Tool {
             Tool::Spatial => {
                 "Cliquez sur la carte pour poser un script spatial : un cercle montre son rayon."
             }
+            Tool::Measure => "Cliquez deux hexagones pour mesurer la distance en pas de marche.",
         }
     }
 }

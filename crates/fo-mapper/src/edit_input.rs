@@ -115,6 +115,7 @@ impl MapperApp {
         use crate::prefs::KeyAction as K;
         let k = |a: K| self.prefs.key(a);
         let (new_key, close_key, thumbs_key) = (k(K::NewMap), k(K::CloseMap), k(K::Thumbnails));
+        let palette_key = k(K::CommandPalette);
         let (find_key, check_key, preview_key, history_key, options_key) = (
             k(K::Find),
             k(K::Check),
@@ -231,6 +232,10 @@ impl MapperApp {
             }
             if options {
                 self.prefs_open = true;
+            }
+            if ctx.input(|i| i.modifiers.command && i.key_pressed(palette_key)) {
+                self.palette.open = !self.palette.open;
+                self.palette.reset();
             }
             if new_map {
                 self.open_new_map_dialog();
@@ -412,6 +417,10 @@ impl MapperApp {
             }
             Tool::Spatial => {
                 self.spatial_input(response);
+                false
+            }
+            Tool::Measure => {
+                self.measure_input(response);
                 false
             }
             Tool::Place => {

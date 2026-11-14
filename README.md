@@ -86,6 +86,9 @@ Référence du compilateur : <https://github.com/sfall-team/sslc>.
 - **Barre d'outils personnalisable** : clic droit sur la barre du haut pour choisir les outils et leur ordre. **Liste des cartes** : vue dossiers ou liste, tri alphabétique ou dans l'ordre du jeu, croissant ou décroissant. **Journal** : chaque étape d'édition y est notée, avec un bouton qui recentre la vue sur son hexagone.
 - **Flèches du clavier** : avec l'outil Sélection, les flèches déplacent l'objet ou le groupe sélectionné d'un hexagone à l'écran (Maj : trois) ; une série de pressions ne fait qu'une étape d'historique.
 - **Verrouiller la sélection** (bouton cadenas de la barre d'outils, bouton du panneau de sélection, touche `L` modifiable dans Options) : ni un clic, ni un rectangle, ni Échap, ni Ctrl+A ne changent la sélection ; on ne peut saisir et déplacer que ses objets. Le cadre devient orange ; le verrou tombe quand la sélection est vide.
+- **Mesure** (outil règle) : deux clics donnent la distance en hexagones entre deux points, avec la ligne qui les relie ; un troisième clic recommence.
+- **Palette de commandes** (`Ctrl+P`, modifiable dans Options ; aussi dans le menu Fenêtre) : tapez quelques mots pour retrouver n'importe quelle action des menus ou n'importe quel outil ; flèches + Entrée pour lancer.
+- **Routes continues** et **bâtiments réels** dans le générateur de village : les routes reprennent l'agencement des tuiles appris des cartes du jeu (bords, lignes centrales, angles ; demande l'analyse), les bâtiments sont copiés de vraies cartes (case « Constructions » du générateur, demande l'analyse).
 - **Outil Pièce** : le coin se pose sur le quadrillage des cases de sol (colonne et ligne paires), donc le sol suit les murs et l'aperçu ne change pas quand la souris bouge ; « Autre variante » (ou les boutons précédent/suivant de la souris) change la disposition.
 
 ### Outils en ligne de commande

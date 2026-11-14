@@ -1142,6 +1142,9 @@ fn generated_village_is_coherent() {
         lights: true,
         floor_stats: Some(std::sync::Arc::new(floor)),
         roof_stats: Some(std::sync::Arc::new(roof)),
+        road_set: None,
+        road_model: None,
+        buildings: Default::default(),
     };
     let mut map = fo_core::Map::new_empty("genvill", 1);
     let report = generate(&mut map, &game, &model, &opts);
@@ -1681,6 +1684,9 @@ fn diag_village_objects() {
         lights: true,
         floor_stats: Some(std::sync::Arc::new(floor)),
         roof_stats: None,
+        road_set: None,
+        road_model: None,
+        buildings: Default::default(),
     };
     let mut map = fo_core::Map::new_empty("diag", 1);
     generate(&mut map, &game, &model, &opts);
@@ -1882,4 +1888,114 @@ fn diag_analysis_timing() {
         t_build += t.elapsed().as_secs_f64();
     }
     eprintln!("TIMING cartes {} lecture {t_read:.1}s tuiles {t_tiles:.1}s murs {t_walls:.1}s bâtiments {t_build:.1}s", files.len());
+}
+
+/// Diag : cartes qui contiennent le plus de tuiles « road », et une fenêtre de la grille autour de la plus dense.
+#[test]
+#[ignore]
+fn diag_road_layout() {
+    use fo_core::tile_stats::families;
+    let Some(game) = unpacked() else { return };
+    let tiles = game.list("art/tiles/tiles.lst");
+    let fams = families(&tiles);
+    let road: std::collections::HashSet<u16> = fams["road"].iter().copied().collect();
+    let mut best: Vec<(usize, String)> = Vec::new();
+    for mi in game.list_maps() {
+        let Ok(b) = game.read_map_bytes(&mi.file) else { continue };
+        let Ok(m) = read_map(&b, &game) else { continue };
+        let Some(t) = m.tiles[0].as_ref() else { continue };
+        let n = t.iter().filter(|x| road.contains(&x.floor)).count();
+        best.push((n, mi.file.clone()));
+    }
+    best.sort_by(|a, b| b.cmp(a));
+    eprintln!("ROADMAPS {:?}", &best[..best.len().min(8)]);
+    let name = std::env::var("DIAG_MAP").unwrap_or_else(|_| best[0].1.clone());
+    let b = game.read_map_bytes(&name).unwrap();
+    let m = read_map(&b, &game).unwrap();
+    let t = m.tiles[0].as_ref().unwrap();
+    let (c0, r0, w, h) = std::env::var("DIAG_WIN").ok().and_then(|s| { let v: Vec<usize> = s.split(',').filter_map(|x| x.parse().ok()).collect(); (v.len() == 4).then(|| (v[0], v[1], v[2], v[3])) }).unwrap_or_else(|| {
+        // fenêtre 30x24 contenant le plus de routes
+        let mut bestw = (0, 0, 0);
+        for r in (0..76).step_by(3) { for c in (0..70).step_by(3) {
+            let n = (r..r + 24).flat_map(|rr| (c..c + 30).map(move |cc| (cc, rr))).filter(|&(cc, rr)| road.contains(&t[rr * 100 + cc].floor)).count();
+            if n > bestw.0 { bestw = (n, c, r); }
+        }}
+        (bestw.1, bestw.2, 30, 24)
+    });
+    eprintln!("ROADWIN {name} col {c0} row {r0}");
+    for r in r0..r0 + h {
+        let line: Vec<String> = (c0..c0 + w).map(|c| { let f = t[r * 100 + c].floor; if road.contains(&f) { format!("{:>3}", f % 1000) } else { "  .".into() } }).collect();
+        eprintln!("ROW {}", line.join(""));
+    }
+}
+
+/// Diag : pour les tuiles de ligne centrale (241, 242), longueurs des suites le long des colonnes et des lignes, sur toutes les cartes.
+#[test]
+#[ignore]
+fn diag_road_lines() {
+    let Some(game) = unpacked() else { return };
+    let tiles = game.list("art/tiles/tiles.lst");
+    let ids: Vec<u16> = tiles.iter().enumerate().filter(|(_, n)| n.to_lowercase().starts_with("road")).map(|(i, _)| i as u16).collect();
+    let (l1, l2) = (ids[5], ids[6]);
+    eprintln!("LINES ids {l1} {l2} names {} {}", tiles[l1 as usize], tiles[l2 as usize]);
+    let mut stats: std::collections::BTreeMap<String, usize> = Default::default();
+    for mi in game.list_maps() {
+        let Ok(b) = game.read_map_bytes(&mi.file) else { continue };
+        let Ok(m) = read_map(&b, &game) else { continue };
+        for e in 0..3 {
+            let Some(t) = m.tiles[e].as_ref() else { continue };
+            for (name, id) in [("L1", l1), ("L2", l2)] {
+                for (axis, step) in [("col", 1usize), ("row", 100usize)] {
+                    // suites maximales de `id` le long de l'axe
+                    for start in 0..10000usize {
+                        if t[start].floor != id { continue; }
+                        let (c, r) = (start % 100, start / 100);
+                        let prev_same = if axis == "col" { c > 0 && t[start - 1].floor == id } else { r > 0 && t[start - 100].floor == id };
+                        if prev_same { continue; }
+                        let mut n = 0;
+                        let mut s = start;
+                        while s < 10000 && t[s].floor == id && (axis == "row" || s / 100 == r) { n += 1; s += step; }
+                        *stats.entry(format!("{name} along {axis} len {}", n.min(12))).or_default() += 1;
+                    }
+                }
+            }
+        }
+    }
+    for (k, v) in &stats { eprintln!("LS {k} x{v}"); }
+}
+
+/// Diag : carrefours des cartes d'origine (un trait 241 le long des colonnes rencontre un trait 242 le long des lignes) ; fenêtre d'identifiants autour.
+#[test]
+#[ignore]
+fn diag_road_junctions() {
+    let Some(game) = unpacked() else { return };
+    let tiles = game.list("art/tiles/tiles.lst");
+    let road: std::collections::HashSet<u16> = tiles.iter().enumerate().filter(|(_, n)| n.to_lowercase().starts_with("road")).map(|(i, _)| i as u16).collect();
+    let (l1, l2) = (241u16, 242u16);
+    for name in ["newr2", "sfchina", "city1", "newr1", "redding"] {
+        let Ok(b) = game.read_map_bytes(name) else { continue };
+        let Ok(m) = read_map(&b, &game) else { continue };
+        let Some(t) = m.tiles[0].as_ref() else { continue };
+        let mut shown = 0;
+        'o: for r in 6..92usize {
+            for c in 6..92usize {
+                // un 241 horizontal (>=3 de suite) et un 242 vertical (>=3 de suite) à moins de 3 cases
+                let run1 = (0..3).all(|k| t[r * 100 + c + k].floor == l1);
+                if !run1 { continue; }
+                let near2 = (-6i32..=9).any(|dr| (-6i32..=9).any(|dc| {
+                    let (rr, cc) = ((r as i32 + dr) as usize, (c as i32 + dc) as usize);
+                    rr + 3 < 100 && cc < 100 && (0..3).all(|k| t[(rr + k) * 100 + cc].floor == l2)
+                }));
+                if !near2 { continue; }
+                eprintln!("JUNC {name} at col {c} row {r}");
+                for rr in r.saturating_sub(7)..(r + 10).min(100) {
+                    let line: Vec<String> = (c.saturating_sub(9)..(c + 12).min(100)).map(|cc| { let f = t[rr * 100 + cc].floor; if road.contains(&f) { format!("{:>3}", f - 200) } else { "  .".into() } }).collect();
+                    eprintln!("JROW {}", line.join(""));
+                }
+                shown += 1;
+                if shown >= 2 { break 'o; }
+                // saute plus loin
+            }
+        }
+    }
 }

@@ -28,6 +28,7 @@ pub mod pattern;
 pub mod procgen;
 pub mod quilt;
 pub mod reach;
+pub mod roads;
 pub mod room;
 mod room_floors;
 pub mod stretch;

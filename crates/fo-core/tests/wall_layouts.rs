@@ -137,6 +137,9 @@ fn original_wall_styles_close_rooms_and_shared_partitions_on_both_parities() {
             lights: false,
             floor_stats: None,
             roof_stats: None,
+            road_set: None,
+            road_model: None,
+            buildings: Default::default(),
         };
         let mut village = fo_core::Map::new_empty("walltest", 1);
         let report = fo_core::village::generate(&mut village, &game, &model, &options);

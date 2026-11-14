@@ -91,6 +91,7 @@ impl MapperApp {
             Tool::Room => self.draw_room_overlay(ctx, painter, view, hex),
             Tool::Wall => self.draw_wall_overlay(painter, view, hex),
             Tool::Spatial => self.draw_spatial_overlay(painter, view, hex),
+            Tool::Measure => self.draw_measure_overlay(painter, view, hex),
             Tool::Floor | Tool::Roof | Tool::Exit | Tool::Blocker => {}
         }
         if matches!(self.edit.tool, Tool::Floor | Tool::Roof)
