@@ -405,3 +405,115 @@ procédures jamais appelées : {}",
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+    use fo_core::map::{Map, write_map};
+    use std::path::Path;
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let id = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("fomap_{label}_{}_{id}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn make_scratch_game(root: &Path) -> Arc<GameData> {
+        let data = root.join("data");
+        std::fs::create_dir_all(data.join("maps")).unwrap();
+        std::fs::create_dir_all(data.join("data")).unwrap();
+        let map = Map::new_empty("testmap", 1);
+        let bytes = write_map(&map).unwrap();
+        std::fs::write(data.join("maps/testmap.map"), bytes).unwrap();
+        std::fs::write(
+            data.join("data/vault13.gam"),
+            b"GAME_GLOBAL_VARS:\r\nGVAR_TEST := 0; // variable d'essai\r\n",
+        )
+        .unwrap();
+        Arc::new(GameData::open(root).unwrap())
+    }
+
+    #[test]
+    fn cli_parses_subcommands_and_flags() {
+        let cli = Cli::try_parse_from(["fomap", "-g", "C:/game", "analyze", "arvillag", "--json"])
+            .unwrap();
+        assert_eq!(cli.game, Some(PathBuf::from("C:/game")));
+        assert!(matches!(
+            cli.command,
+            Command::Analyze { ref map, json: true } if map == "arvillag"
+        ));
+
+        let cli = Cli::try_parse_from([
+            "fomap",
+            "ssl",
+            "script.ssl",
+            "-I",
+            "inc",
+            "-p",
+            "start",
+            "--gvar",
+            "42",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Ssl {
+                ref file,
+                ref include,
+                ref procedure,
+                gvar: Some(42)
+            } if file == Path::new("script.ssl")
+                && include == &[PathBuf::from("inc")]
+                && procedure.as_deref() == Some("start")
+        ));
+
+        let cli = Cli::try_parse_from(["fomap", "graph", "--dot"]).unwrap();
+        assert!(matches!(cli.command, Command::Graph { dot: true, json: false }));
+
+        let cli = Cli::try_parse_from(["fomap", "reach", "arvillag", "-e", "1", "--json"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Reach { ref map, elevation: 1, json: true } if map == "arvillag"
+        ));
+    }
+
+    #[test]
+    fn ssl_command_analyzes_a_source_file() {
+        let dir = temp_dir("ssl");
+        let file = dir.join("sample.ssl");
+        std::fs::write(
+            &file,
+            "procedure start;\nprocedure helper;\nprocedure start begin\n  call helper;\n  set_global_var(7, 1);\nend\nprocedure helper begin\nend\n",
+        )
+        .unwrap();
+        ssl(&file, &[], None, None).unwrap();
+        ssl(&file, &[], Some("helper"), None).unwrap();
+        ssl(&file, &[], None, Some(7)).unwrap();
+        ssl(&file, &[], Some("missing"), None).unwrap();
+        assert!(ssl(&dir.join("nonexistent.ssl"), &[], None, None).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tools_run_on_a_minimal_game_directory() {
+        let dir = temp_dir("tools");
+        let game = make_scratch_game(&dir);
+        tools::analyze(&game, "testmap", false).unwrap();
+        tools::analyze(&game, "testmap", true).unwrap();
+        tools::check(&game, "testmap", false).unwrap();
+        tools::check(&game, "testmap", true).unwrap();
+        tools::graph(&game, false, false).unwrap();
+        tools::graph(&game, true, false).unwrap();
+        tools::graph(&game, false, true).unwrap();
+        tools::reach(&game, "testmap", 0, false).unwrap();
+        tools::reach(&game, "testmap", 0, true).unwrap();
+        tools::gvars(&game, None, false).unwrap();
+        tools::gvars(&game, Some("TEST"), true).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

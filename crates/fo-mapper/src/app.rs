@@ -144,6 +144,7 @@ pub struct MapperApp {
     pub(crate) anim_keys: HashMap<u64, u64>,
     /// Décors à plusieurs images (FID, orientation) → (nombre d'images, images par seconde) ; `None` : une seule image.
     pub(crate) frame_info: HashMap<(u32, u32), Option<(usize, u16)>>,
+    #[cfg(feature = "dev-tools")]
     pub(crate) selftest: Option<crate::selftest::SelfTest>,
 }
 
@@ -283,6 +284,7 @@ impl MapperApp {
             anim_start: Instant::now(),
             anim_keys: HashMap::new(),
             frame_info: HashMap::new(),
+            #[cfg(feature = "dev-tools")]
             selftest: crate::selftest::SelfTest::from_env(),
         };
         if let Some(dir) = game_dir {
@@ -308,7 +310,11 @@ impl MapperApp {
             app.open_game(&dir, &cc.egui_ctx);
         }
         // Pratique pour les essais : FO_EDIT=1 démarre en mode édition, FO_TOOL choisit l'outil.
-        if std::env::var_os("FO_EDIT").is_some() || app.selftest.is_some() {
+        #[cfg(feature = "dev-tools")]
+        let selftest_active = app.selftest.is_some();
+        #[cfg(not(feature = "dev-tools"))]
+        let selftest_active = false;
+        if std::env::var_os("FO_EDIT").is_some() || selftest_active {
             app.edit.enabled = true;
             app.edit.tool = match std::env::var("FO_TOOL").as_deref() {
                 Ok("floor") => crate::edit_ui::Tool::Floor,
@@ -556,8 +562,13 @@ impl MapperApp {
 
 impl eframe::App for MapperApp {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
-        crate::selftest::drive(self, ctx, raw_input);
-        crate::shot::drive(self, ctx, raw_input);
+        #[cfg(feature = "dev-tools")]
+        {
+            crate::selftest::drive(self, ctx, raw_input);
+            crate::shot::drive(self, ctx, raw_input);
+        }
+        #[cfg(not(feature = "dev-tools"))]
+        let _ = (ctx, raw_input);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {

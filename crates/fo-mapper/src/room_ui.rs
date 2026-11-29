@@ -267,6 +267,7 @@ impl MapperApp {
     }
 
     /// Capture d'écran : pose une pièce près du point de départ du joueur et recentre la vue dessus.
+    #[cfg(feature = "dev-tools")]
     pub(crate) fn shot_place_room(&mut self, style: &str) {
         self.refresh_room_models();
         // `#n` : le n-ième style de la liste ; sinon le nom du style ; vide : le style par défaut.
@@ -381,6 +382,7 @@ impl MapperApp {
     }
 
     /// Vérification des nouveaux outils (voir `FO_SHOT_VERIFY`) : les résultats vont sur la sortie d'erreur.
+    #[cfg(feature = "dev-tools")]
     pub(crate) fn verify_new_tools(&mut self) {
         let count = |a: &MapperApp| a.current.as_ref().map_or(0, |c| c.map.objects[0].len());
         self.edit.enabled = true;

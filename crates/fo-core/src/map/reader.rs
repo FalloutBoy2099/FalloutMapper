@@ -60,10 +60,14 @@ pub fn read_map(data: &[u8], protos: &dyn ProtoResolver) -> Result<Map> {
         reserved,
     };
 
-    if global_count < 0
-        || local_count < 0
-        || (global_count as usize + local_count as usize) * 4 > r.remaining()
-    {
+    let vars_bytes = if global_count < 0 || local_count < 0 {
+        None
+    } else {
+        (global_count as usize)
+            .checked_add(local_count as usize)
+            .and_then(|n| n.checked_mul(4))
+    };
+    if vars_bytes.is_none_or(|n| n > r.remaining()) {
         return Err(Error::format("nombre de variables invalide"));
     }
     let globals = (0..global_count)

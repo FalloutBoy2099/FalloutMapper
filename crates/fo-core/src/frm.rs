@@ -57,12 +57,18 @@ impl Frm {
         if frames_per_dir == 0 {
             return Err(Error::format("FRM sans image"));
         }
+        // Chaque image contient au moins un en-tête de 12 octets.
+        if frames_per_dir.saturating_mul(12) > data.len() - HEADER_SIZE {
+            return Err(Error::format("FRM : nombre d'images incohérent"));
+        }
         // La direction 0 commence toujours à 0 ; les suivantes sont absentes si leur décalage vaut 0.
         let dir_count = (1..6).rev().find(|&d| offsets[d] != 0).map_or(1, |d| d + 1);
 
         let mut directions = Vec::with_capacity(dir_count);
         for d in 0..dir_count {
-            let mut pos = HEADER_SIZE + offsets[d] as usize;
+            let mut pos = HEADER_SIZE
+                .checked_add(offsets[d] as usize)
+                .ok_or_else(|| Error::format("FRM : décalage de direction invalide"))?;
             let mut frames = Vec::with_capacity(frames_per_dir);
             for _ in 0..frames_per_dir {
                 let mut fr = Reader::at(data, pos);
@@ -71,7 +77,9 @@ impl Frm {
                 let size = fr.u32()? as usize;
                 let dx = fr.i16()?;
                 let dy = fr.i16()?;
-                let n = width as usize * height as usize;
+                let n = (width as usize)
+                    .checked_mul(height as usize)
+                    .ok_or_else(|| Error::format("FRM : dimensions invalides"))?;
                 let pixels = fr.bytes(n)?.to_vec();
                 frames.push(FrmFrame {
                     width,
@@ -80,7 +88,10 @@ impl Frm {
                     dy,
                     pixels,
                 });
-                pos += 12 + size.max(n);
+                pos = pos
+                    .checked_add(12)
+                    .and_then(|p| p.checked_add(size.max(n)))
+                    .ok_or_else(|| Error::format("FRM : taille d'image invalide"))?;
             }
             directions.push(FrmDirection {
                 shift_x: shift_x[d],
@@ -157,5 +168,18 @@ mod tests {
         let mut d = build(4, 2);
         d.truncate(d.len() - 3);
         assert!(Frm::parse(&d).is_err());
+    }
+
+    #[test]
+    fn rejects_absurd_frame_count_and_offset() {
+        let mut d = build(1, 1);
+        // frames_per_dir = 65535 sur un fichier de quelques dizaines d'octets
+        d[8..10].copy_from_slice(&u16::MAX.to_be_bytes());
+        assert!(Frm::parse(&d).is_err());
+
+        let mut d2 = build(1, 1);
+        // offset de direction 1 énorme
+        d2[38..42].copy_from_slice(&u32::MAX.to_be_bytes());
+        assert!(Frm::parse(&d2).is_err());
     }
 }

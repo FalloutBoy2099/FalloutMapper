@@ -169,6 +169,7 @@ impl MapperApp {
         });
     }
 
+    #[cfg(feature = "dev-tools")]
     pub(crate) fn stretch_for_test(&mut self, du: u32, dv: u32) {
         self.stretch_selection(du, dv);
     }
@@ -183,7 +184,8 @@ impl MapperApp {
             .collect();
         let hexes: Vec<u32> = originals
             .iter()
-            .filter_map(|o| (o.tile() >= 0).then(|| o.tile() as u32))
+            .filter(|o| o.tile() >= 0)
+            .map(|o| o.tile() as u32)
             .collect();
         if hexes.len() != originals.len() || hexes.is_empty() {
             self.status =

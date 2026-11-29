@@ -50,7 +50,9 @@ mod script_editor;
 mod scripts;
 mod select_ops;
 mod selection;
+#[cfg(feature = "dev-tools")]
 mod selftest;
+#[cfg(feature = "dev-tools")]
 mod shot;
 mod command_palette;
 mod measure_ui;

@@ -67,9 +67,19 @@ impl<'a> Reader<'a> {
 
     /// Mot gros-boutiste situé `words` mots plus loin, sans avancer.
     pub fn peek_i32(&self, words: usize) -> Result<i32> {
-        let at = self.pos + words * 4;
+        let at = words
+            .checked_mul(4)
+            .and_then(|off| self.pos.checked_add(off))
+            .ok_or(Error::Truncated {
+                what: "aperçu",
+                at: self.pos,
+            })?;
+        let end = at.checked_add(4).ok_or(Error::Truncated {
+            what: "aperçu",
+            at,
+        })?;
         self.data
-            .get(at..at + 4)
+            .get(at..end)
             .map(|b| i32::from_be_bytes(b.try_into().unwrap()))
             .ok_or(Error::Truncated {
                 what: "aperçu", at

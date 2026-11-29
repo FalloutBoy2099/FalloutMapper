@@ -126,17 +126,28 @@ pub(crate) fn exit_edge_plan(points: &[u32], flipped: bool) -> Vec<(u32, u8)> {
     out
 }
 
+struct DestFields<'a> {
+    kind: &'a mut DestKind,
+    map: &'a mut i32,
+    tile: &'a mut i32,
+    elevation: &'a mut i32,
+    orientation: &'a mut i32,
+}
+
 /// Sélecteur de destination partagé par l'outil et l'éditeur de propriétés. Renvoie `true` si quelque chose a changé.
 fn destination_widgets(
     ui: &mut egui::Ui,
     id: &str,
-    kind: &mut DestKind,
-    map: &mut i32,
-    tile: &mut i32,
-    elevation: &mut i32,
-    orientation: &mut i32,
+    fields: DestFields<'_>,
     maps: &[MapEntry],
 ) -> bool {
+    let DestFields {
+        kind,
+        map,
+        tile,
+        elevation,
+        orientation,
+    } = fields;
     let mut changed = false;
     ui.horizontal(|ui| {
         changed |= ui
@@ -332,11 +343,13 @@ impl MapperApp {
         destination_widgets(
             ui,
             "exit_tool",
-            &mut t.kind,
-            &mut t.map,
-            &mut t.tile,
-            &mut t.elevation,
-            &mut t.orientation,
+            DestFields {
+                kind: &mut t.kind,
+                map: &mut t.map,
+                tile: &mut t.tile,
+                elevation: &mut t.elevation,
+                orientation: &mut t.orientation,
+            },
             &maps,
         );
         ui.label(crate::i18n::t("La destination vaut pour les sorties posées ensuite ; pour une sortie existante, sélectionnez-la."));
@@ -386,11 +399,13 @@ impl MapperApp {
         changed |= destination_widgets(
             ui,
             "exit_sel",
-            &mut kind,
-            &mut map,
-            &mut tile,
-            &mut elev,
-            &mut orient,
+            DestFields {
+                kind: &mut kind,
+                map: &mut map,
+                tile: &mut tile,
+                elevation: &mut elev,
+                orientation: &mut orient,
+            },
             &maps,
         );
         if changed {
@@ -476,7 +491,7 @@ impl MapperApp {
         let Some(cur) = &self.current else { return };
         let mut edge = cur.map.edge.clone().unwrap_or_default();
         let original = cur.map.edge.clone();
-        let player = cur.map.header.player_tile.max(0) as i32;
+        let player = cur.map.header.player_tile.max(0);
         let mut changed = false;
         ui.collapsing(crate::i18n::t("Limites de défilement (.edg)"), |ui| {
             ui.label(crate::i18n::t("Zones en numéros d'hexagones (gauche, haut, droite, bas). Sans zone, pas de fichier."));

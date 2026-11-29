@@ -360,7 +360,7 @@ mod tests {
         assert_eq!((second % 200) as i32 - c as i32, 3);
         assert_eq!((second / 200) as i32 - r as i32, -2);
         // Les tuiles suivent le même bloc : colonne/2, ligne/2.
-        assert_eq!(plan.tiles[0].square, ((r / 2) * 100 + c / 2) as u32);
+        assert_eq!(plan.tiles[0].square, (r / 2) * 100 + c / 2);
     }
 
     #[test]

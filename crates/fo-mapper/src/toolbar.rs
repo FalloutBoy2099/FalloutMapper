@@ -380,8 +380,8 @@ impl MapperApp {
                 ui.add_space(4.0);
                 let n = tools.len();
                 let mut swap: Option<(usize, usize)> = None;
-                for i in 0..n {
-                    let tool = tools[i].0;
+                for (i, (tool, visible)) in tools.iter_mut().enumerate() {
+                    let tool = *tool;
                     let name = Tool::ALL
                         .iter()
                         .find(|(t, _)| *t == tool)
@@ -390,7 +390,7 @@ impl MapperApp {
                         // L'outil de sélection reste toujours là.
                         ui.add_enabled(
                             tool != Tool::Select,
-                            egui::Checkbox::without_text(&mut tools[i].1),
+                            egui::Checkbox::without_text(visible),
                         );
                         let (rect, _) = ui.allocate_exact_size(BUTTON * 0.7, egui::Sense::hover());
                         crate::icons::paint(

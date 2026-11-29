@@ -66,6 +66,7 @@ fn label_text(label: &str) -> String {
 }
 
 impl ScriptsState {
+    #[cfg(feature = "dev-tools")]
     pub(crate) fn show_source_editor(&mut self) {
         self.source_mode = true;
     }

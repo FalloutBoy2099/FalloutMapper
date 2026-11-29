@@ -691,11 +691,12 @@ impl GameData {
     }
 
     fn map_base_name(file: &str) -> Result<String> {
-        let base = file.trim_end_matches(".map").to_ascii_lowercase();
-        if base.is_empty() || base.contains(['/', '\\', ':']) {
+        let lower = file.to_ascii_lowercase();
+        let base = lower.strip_suffix(".map").unwrap_or(&lower);
+        if base.is_empty() || base == "." || base == ".." || base.contains(['/', '\\', ':']) {
             return Err(Error::format(format!("nom de carte invalide : {file}")));
         }
-        Ok(base)
+        Ok(base.to_string())
     }
 
     fn save_in_maps(&self, file: &str, ext: &str, bytes: &[u8]) -> Result<PathBuf> {
@@ -742,5 +743,17 @@ mod tests {
         );
         assert_eq!(c.master_dat, "my.dat");
         assert_eq!(c.critter_patches, "data");
+    }
+
+    #[test]
+    fn map_base_name_handles_case_and_rejects_traversal() {
+        assert_eq!(GameData::map_base_name("ARVILLAG.MAP").unwrap(), "arvillag");
+        assert_eq!(GameData::map_base_name("arvillag.map").unwrap(), "arvillag");
+        assert_eq!(GameData::map_base_name("test").unwrap(), "test");
+        assert!(GameData::map_base_name("").is_err());
+        assert!(GameData::map_base_name(".").is_err());
+        assert!(GameData::map_base_name("..").is_err());
+        assert!(GameData::map_base_name("../evil").is_err());
+        assert!(GameData::map_base_name("a/b").is_err());
     }
 }

@@ -158,9 +158,16 @@ mod tests {
         );
         assert_eq!(diagnostic_line("success"), None);
     }
+    fn workspace_root() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .unwrap_or_else(|| Path::new("."))
+            .to_path_buf()
+    }
     #[test]
     fn real_compiler_accepts_valid_source_and_reports_errors() {
-        let Some(exe) = find_compiler(Path::new("D:/Git/Fallout/FalloutMapper")) else {
+        let Some(exe) = find_compiler(&workspace_root()) else {
             return;
         };
         let source = std::env::temp_dir().join("mappertest.ssl");
@@ -210,7 +217,7 @@ mod tests {
     }
     #[test]
     fn compiler_resolves_includes_from_a_source_directory_with_spaces() {
-        let Some(exe) = find_compiler(Path::new("D:/Git/Fallout/FalloutMapper")) else {
+        let Some(exe) = find_compiler(&workspace_root()) else {
             return;
         };
         let dir = std::env::temp_dir().join(format!("mapper ssl includes {}", std::process::id()));

@@ -134,7 +134,9 @@ impl DatArchive {
             });
         }
         let mut out = Vec::with_capacity(entry.size as usize);
+        let limit = u64::from(entry.size).saturating_add(1);
         ZlibDecoder::new(packed.as_slice())
+            .take(limit)
             .read_to_end(&mut out)
             .map_err(|e| {
                 Error::format(format!(
@@ -155,7 +157,11 @@ impl DatArchive {
 
 fn parse_tree(tree: &[u8], file_len: u64) -> Result<Vec<DatEntry>> {
     let u32_at = |p: usize| -> Result<u32> {
-        tree.get(p..p + 4)
+        let end = p.checked_add(4).ok_or(Error::Truncated {
+            what: "index DAT",
+            at: p,
+        })?;
+        tree.get(p..end)
             .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
             .ok_or(Error::Truncated {
                 what: "index DAT",
@@ -172,11 +178,15 @@ fn parse_tree(tree: &[u8], file_len: u64) -> Result<Vec<DatEntry>> {
     for _ in 0..count {
         let name_len = u32_at(p)? as usize;
         p += 4;
-        let name = tree.get(p..p + name_len).ok_or(Error::Truncated {
+        let name_end = p.checked_add(name_len).ok_or(Error::Truncated {
             what: "nom DAT",
             at: p,
         })?;
-        p += name_len;
+        let name = tree.get(p..name_end).ok_or(Error::Truncated {
+            what: "nom DAT",
+            at: p,
+        })?;
+        p = name_end;
         let compressed = *tree.get(p).ok_or(Error::Truncated {
             what: "index DAT",
             at: p,
@@ -184,7 +194,10 @@ fn parse_tree(tree: &[u8], file_len: u64) -> Result<Vec<DatEntry>> {
         let size = u32_at(p + 1)?;
         let packed_size = u32_at(p + 5)?;
         let offset = u32_at(p + 9)?;
-        p += 13;
+        p = p.checked_add(13).ok_or(Error::Truncated {
+            what: "index DAT",
+            at: p,
+        })?;
         let stored = if compressed { packed_size } else { size };
         if size > MAX_ENTRY_SIZE || offset as u64 + stored as u64 > file_len {
             return Err(Error::format(format!(
@@ -361,5 +374,14 @@ mod tests {
     #[test]
     fn rejects_truncated() {
         assert!(lzss_decode(&[0x00, 0x09, 0x00], 4).is_err());
+    }
+
+    #[test]
+    fn parse_tree_rejects_overflowing_name_length() {
+        // 1 entrée (taille >= 17 octets), mais name_len = u32::MAX
+        let mut tree = vec![0u8; 32];
+        tree[0..4].copy_from_slice(&1u32.to_le_bytes());
+        tree[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(parse_tree(&tree, 1024).is_err());
     }
 }

@@ -119,7 +119,7 @@ impl PaletteAnim {
     /// Clé qui change exactement quand l'aspect d'un sprite utilisant les animations de `mask` change.
     pub fn key(&self, mask: u8, t_ms: u64) -> u64 {
         let mut key = 0u64;
-        for (i, c) in CYCLES
+        for (_, c) in CYCLES
             .iter()
             .enumerate()
             .filter(|(i, _)| mask & (1 << i) != 0)
@@ -129,7 +129,7 @@ impl PaletteAnim {
             } else {
                 c.colors.len() as u64
             };
-            key = key * 64 + self.step(c, t_ms) % len + 1 + (i as u64 & 0);
+            key = key * 64 + self.step(c, t_ms) % len + 1;
         }
         key
     }

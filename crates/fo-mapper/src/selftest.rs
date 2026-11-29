@@ -35,10 +35,12 @@ pub(crate) struct SelfTest {
     out: PathBuf,
 }
 
+type StepFn = Box<dyn FnOnce(&mut MapperApp) -> Vec<Step>>;
+
 enum Step {
     Wait(usize),
     Event(Vec<Event>, Modifiers),
-    Run(Box<dyn FnOnce(&mut MapperApp) -> Vec<Step>>),
+    Run(StepFn),
 }
 
 impl SelfTest {
@@ -1108,7 +1110,7 @@ fn setup(app: &mut MapperApp) -> Vec<Step> {
                 && app.edit.dirty
                 && cur.scenes[0].is_some()
                 && cur.scenes[1].is_some(),
-            format!("{}", cur.file),
+            cur.file.to_string(),
         );
         // Un objet, puis enregistrement et relecture.
         let proto = app.game.as_ref().and_then(|g| {

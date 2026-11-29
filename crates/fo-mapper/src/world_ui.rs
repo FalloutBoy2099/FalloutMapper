@@ -286,6 +286,7 @@ impl MapperApp {
     }
 
     /// Pour les essais : ajoute une entrée dans la fenêtre maps.txt ouverte.
+    #[cfg(feature = "dev-tools")]
     pub(crate) fn maps_txt_add_for_test(&mut self, file: &str, name: &str) {
         if let Some(d) = &mut self.world.maps_txt {
             maps_txt::add_entry(&mut d.doc, file, name);
@@ -294,6 +295,7 @@ impl MapperApp {
     }
 
     /// Nombre de zones et présence du fond de la carte du monde ouverte.
+    #[cfg(feature = "dev-tools")]
     pub(crate) fn world_summary(&self) -> (usize, bool) {
         self.world
             .world
@@ -415,6 +417,7 @@ impl MapperApp {
     }
 
     /// Capture d'écran (`FO_SHOT_WORLDAREA=<n>`) : sélectionne la zone n et centre la vue dessus.
+    #[cfg(feature = "dev-tools")]
     pub(crate) fn shot_select_area(&mut self, n: usize) {
         if let Some(d) = self.world.world.as_mut() {
             d.selected = Some(n);
@@ -800,7 +803,7 @@ impl MapperApp {
                                     Vec2::new(ui.available_width(), 36.0),
                                     egui::Sense::click(),
                                 );
-                                let visuals = ui.style().interact(&resp).clone();
+                                let visuals = *ui.style().interact(&resp);
                                 let fill = if resp.hovered() {
                                     ui.visuals().widgets.hovered.bg_fill
                                 } else {

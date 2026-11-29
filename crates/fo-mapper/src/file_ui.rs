@@ -226,7 +226,7 @@ impl MapperApp {
         self.status = format!(
             "{} {} ({})",
             crate::i18n::t("Nouvelle carte"),
-            crate::i18n::quote(&name),
+            crate::i18n::quote(name),
             crate::i18n::t("non enregistrée")
         );
     }
@@ -403,6 +403,7 @@ impl MapperApp {
     }
 
     /// Nombre de miniatures déjà prêtes.
+    #[cfg(feature = "dev-tools")]
     pub(crate) fn thumbnail_count(&self) -> usize {
         self.file.thumbs.textures.len()
     }

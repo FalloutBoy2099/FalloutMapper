@@ -15,6 +15,13 @@ fn unpacked() -> Option<GameData> {
     GameData::open(dir("FO2_GAME_DIR", r"C:\Fallout2\F2_RPU_2.4.34_old")?).ok()
 }
 
+fn fallout1_dir() -> Option<PathBuf> {
+    dir(
+        "FO1_GAME_DIR",
+        r"D:\Torrent\Down\Fallout Setup\Fallout1-extract",
+    )
+}
+
 #[test]
 fn transparency_matches_ce_reference_palette_samples() {
     use fo_core::palette_blend::Effect;
@@ -422,10 +429,7 @@ fn new_empty_map_writes_and_reads_back() {
 /// Archives DAT1 de Fallout 1 (`FO1_GAME_DIR`) : l'index se lit et chaque fichier se décompresse à la bonne taille.
 #[test]
 fn fallout1_dat1_archives_read() {
-    let Some(root) = dir(
-        "FO1_GAME_DIR",
-        r"D:\Torrent\Down\Fallout Setup\Fallout1-extract",
-    ) else {
+    let Some(root) = fallout1_dir() else {
         return;
     };
     let path = root.join("MASTER.DAT");
@@ -455,10 +459,7 @@ fn fallout1_dat1_archives_read() {
 /// Toutes les cartes de Fallout 1 (version 19) se lisent et se réécrivent à l'identique.
 #[test]
 fn fallout1_maps_round_trip() {
-    let Some(root) = dir(
-        "FO1_GAME_DIR",
-        r"D:\Torrent\Down\Fallout Setup\Fallout1-extract",
-    ) else {
+    let Some(root) = fallout1_dir() else {
         return;
     };
     let Ok(game) = GameData::open(root) else {
@@ -599,10 +600,7 @@ fn fallout1_map_saves_and_reloads_from_a_scratch_root() {
 /// Les `.edg` du patch haute résolution de Fallout 1 (format EDGE v1) se relisent et se réécrivent à l'identique.
 #[test]
 fn fallout1_edge_files_round_trip() {
-    let Some(root) = dir(
-        "FO1_GAME_DIR",
-        r"D:\Torrent\Down\Fallout Setup\Fallout1-extract",
-    ) else {
+    let Some(root) = fallout1_dir() else {
         return;
     };
     let Ok(game) = GameData::open(root) else {
@@ -632,10 +630,7 @@ fn fallout1_edge_files_round_trip() {
 /// (`pro_*.msg`) et l'art de l'objet existe.
 #[test]
 fn fallout1_prototypes_are_consistent() {
-    let Some(root) = dir(
-        "FO1_GAME_DIR",
-        r"D:\Torrent\Down\Fallout Setup\Fallout1-extract",
-    ) else {
+    let Some(root) = fallout1_dir() else {
         return;
     };
     let Ok(game) = GameData::open(root) else {
@@ -681,10 +676,7 @@ fn fallout1_prototypes_are_consistent() {
 /// Scripts attachés aux cartes de Fallout 1 : le script de la carte et ceux de ses objets pointent vers un `.int` qui existe.
 #[test]
 fn fallout1_map_scripts_resolve_to_files() {
-    let Some(root) = dir(
-        "FO1_GAME_DIR",
-        r"D:\Torrent\Down\Fallout Setup\Fallout1-extract",
-    ) else {
+    let Some(root) = fallout1_dir() else {
         return;
     };
     let Ok(game) = GameData::open(root) else {
@@ -734,10 +726,7 @@ fn fallout1_map_scripts_resolve_to_files() {
 /// Fallout 1 : les noms et l'ordre des cartes viennent de `map.msg` (pas de `maps.txt`).
 #[test]
 fn fallout1_map_names_come_from_map_msg() {
-    let Some(root) = dir(
-        "FO1_GAME_DIR",
-        r"D:\Torrent\Down\Fallout Setup\Fallout1-extract",
-    ) else {
+    let Some(root) = fallout1_dir() else {
         return;
     };
     let Ok(game) = GameData::open(root) else {
@@ -1013,10 +1002,7 @@ fn maps_are_grouped_by_worldmap_msg_tens() {
 /// Fallout 1 : les cartes de même description (Junktown) forment un groupe.
 #[test]
 fn fallout1_maps_with_the_same_description_are_grouped() {
-    let Some(root) = dir(
-        "FO1_GAME_DIR",
-        r"D:\Torrent\Down\Fallout Setup\Fallout1-extract",
-    ) else {
+    let Some(root) = fallout1_dir() else {
         return;
     };
     let Ok(game) = GameData::open(root) else {
@@ -1217,7 +1203,7 @@ fn diag_wall_axes() {
         let mut model = walls.model(&|f| members.contains(&f)).strong_only();
         model.set_widths(&|f| {
             art.object_sprite(fo_core::Fid(f), 0, 0)
-                .map(|(_, sp)| sp.width as u32)
+                .map(|(_, sp)| sp.width)
         });
         for (cc, rr) in [(50u32, 100u32), (51, 100), (50, 101), (51, 101)] {
             let plan = fo_core::room::plan_room_with(
@@ -1498,7 +1484,7 @@ fn diag_wall_coverage() {
                 ));
             }
         }
-        eprintln!("COVER {} short={} | {}", s.label, false, report.join(" | "));
+        eprintln!("COVER {} short=false | {}", s.label, report.join(" | "));
     }
 }
 

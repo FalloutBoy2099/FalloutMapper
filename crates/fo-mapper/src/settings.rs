@@ -42,8 +42,36 @@ mod imp {
     }
 }
 
+#[cfg(any(not(windows), test))]
+fn escape_text(value: &str) -> String {
+    value.replace('\\', "\\\\").replace('\n', "\\n")
+}
+
+#[cfg(any(not(windows), test))]
+fn unescape_text(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut chars = value.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('\\') => out.push('\\'),
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 #[cfg(not(windows))]
 mod imp {
+    use super::{escape_text, unescape_text};
     use std::collections::BTreeMap;
     use std::path::PathBuf;
 
@@ -54,7 +82,7 @@ mod imp {
 
     fn load(path: &str) -> BTreeMap<String, String> {
         let text = file(path).and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
-        text.lines().filter_map(|l| l.split_once('\t')).map(|(k, v)| (k.to_string(), v.replace("\\n", "\n").replace("\\\\", "\\"))).collect()
+        text.lines().filter_map(|l| l.split_once('\t')).map(|(k, v)| (k.to_string(), unescape_text(v))).collect()
     }
 
     pub(super) fn get(path: &str, name: &str) -> Option<String> {
@@ -68,7 +96,7 @@ mod imp {
         if let Some(dir) = f.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let text: String = all.iter().map(|(k, v)| format!("{k}\t{}\n", v.replace('\\', "\\\\").replace('\n', "\\n"))).collect();
+        let text: String = all.iter().map(|(k, v)| format!("{k}\t{}\n", escape_text(v))).collect();
         let _ = std::fs::write(f, text);
     }
 
@@ -97,5 +125,12 @@ mod tests {
         assert_eq!(imp::get(path, "liste").as_deref(), Some("x\ny\\z"));
         imp::delete_tree(path);
         assert_eq!(imp::get(path, "a"), None);
+    }
+
+    #[test]
+    fn text_escape_round_trips_backslashes_and_newlines() {
+        for sample in ["simple", "a\nb", r"a\nb", r"C:\new\path", "a\\\nb", r"\\"] {
+            assert_eq!(unescape_text(&escape_text(sample)), sample);
+        }
     }
 }

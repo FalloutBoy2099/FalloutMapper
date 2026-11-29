@@ -139,6 +139,7 @@ impl MapperApp {
     }
 
     /// Capture d'écran (`FO_SHOT_FIND=<texte>`) : ouvre la fenêtre, choisit le premier prototype correspondant et cherche.
+    #[cfg(feature = "dev-tools")]
     pub(crate) fn shot_find(&mut self, query: &str) -> bool {
         self.find.open = true;
         self.find.all_elevations = true;

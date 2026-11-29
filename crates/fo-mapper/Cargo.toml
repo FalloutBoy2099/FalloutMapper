@@ -10,6 +10,10 @@ rust-version.workspace = true
 name = "fallout-mapper"
 path = "src/main.rs"
 
+[features]
+default = ["dev-tools"]
+dev-tools = []
+
 [dependencies]
 fo-core.workspace = true
 fo-scene.workspace = true

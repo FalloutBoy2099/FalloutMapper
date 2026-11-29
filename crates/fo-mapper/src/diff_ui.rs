@@ -49,6 +49,7 @@ fn kind_label(kind: ChangeKind) -> &'static str {
 
 impl DiffState {
     /// Résumé chiffré de la dernière comparaison (ajoutés, retirés, déplacés, modifiés, cases).
+    #[cfg(feature = "dev-tools")]
     pub(crate) fn diff_summary(&self) -> String {
         self.diff.as_ref().map_or_else(String::new, |d| {
             format!(

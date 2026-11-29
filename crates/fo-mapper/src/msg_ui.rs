@@ -162,6 +162,7 @@ impl MapperApp {
     }
 
     /// Essai (`FO_SHOT_MSG=1`, dossier jetable) : renomme la ville d'Arroyo dans `map.msg`, enregistre, relit la liste des cartes.
+    #[cfg(feature = "dev-tools")]
     pub(crate) fn verify_msg_editor(&mut self) {
         self.msg.open = true;
         self.refresh_msg_files();

@@ -215,7 +215,7 @@ impl MapperApp {
                 continue;
             }
             let id = sprite.id;
-            if !self.textures.contains_key(&id) {
+            if let std::collections::hash_map::Entry::Vacant(e) = self.textures.entry(id) {
                 if created >= TEXTURE_BUDGET {
                     pending = true;
                     continue;
@@ -225,10 +225,7 @@ impl MapperApp {
                     [sprite.width as usize, sprite.height as usize],
                     &sprite.rgba,
                 );
-                self.textures.insert(
-                    id,
-                    ctx.load_texture(format!("sprite{id}"), img, TextureOptions::NEAREST),
-                );
+                e.insert(ctx.load_texture(format!("sprite{id}"), img, TextureOptions::NEAREST));
             }
             if self.anim_on && sprite.anim_mask != 0 {
                 any_animated = true;

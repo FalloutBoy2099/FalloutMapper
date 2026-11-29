@@ -108,13 +108,15 @@ impl MapperApp {
                             let label = format!("{id} {}", names[id]);
                             let clicked = thumb_cell(
                                 ui,
-                                tex,
-                                (sprite.width as f32, sprite.height as f32),
-                                size,
-                                selected,
-                                names_on.then_some(label.as_str()),
-                                &label,
-                                col_w - 6.0,
+                                ThumbCell {
+                                    tex,
+                                    dims: (sprite.width as f32, sprite.height as f32),
+                                    size,
+                                    selected,
+                                    name: names_on.then_some(label.as_str()),
+                                    tooltip: &label,
+                                    col_w: col_w - 6.0,
+                                },
                             );
                             if clicked {
                                 self.edit.brush_tile = id as u16;
@@ -202,13 +204,15 @@ impl MapperApp {
                                     let tex = self.texture_for(&ctx, &sprite);
                                     thumb_cell(
                                         ui,
-                                        tex,
-                                        (sprite.width as f32, sprite.height as f32),
-                                        size,
-                                        selected,
-                                        names_on.then_some(label.as_str()),
-                                        &label,
-                                        col_w - 6.0,
+                                        ThumbCell {
+                                            tex,
+                                            dims: (sprite.width as f32, sprite.height as f32),
+                                            size,
+                                            selected,
+                                            name: names_on.then_some(label.as_str()),
+                                            tooltip: &label,
+                                            col_w: col_w - 6.0,
+                                        },
                                     )
                                 }
                                 None => ui.selectable_label(selected, &label).clicked(),
@@ -249,17 +253,27 @@ impl MapperApp {
     }
 }
 
+pub(crate) struct ThumbCell<'a> {
+    pub tex: egui::TextureId,
+    pub dims: (f32, f32),
+    pub size: f32,
+    pub selected: bool,
+    pub name: Option<&'a str>,
+    pub tooltip: &'a str,
+    pub col_w: f32,
+}
+
 /// Une vignette carrée (l'image tient dans `size`×`size`), avec ou sans nom à droite. Renvoie vrai si on a cliqué dessus.
-pub(crate) fn thumb_cell(
-    ui: &mut egui::Ui,
-    tex: egui::TextureId,
-    dims: (f32, f32),
-    size: f32,
-    selected: bool,
-    name: Option<&str>,
-    tooltip: &str,
-    col_w: f32,
-) -> bool {
+pub(crate) fn thumb_cell(ui: &mut egui::Ui, cell_opts: ThumbCell<'_>) -> bool {
+    let ThumbCell {
+        tex,
+        dims,
+        size,
+        selected,
+        name,
+        tooltip,
+        col_w,
+    } = cell_opts;
     let (w, h) = dims;
     let scale = (size / w.max(1.0))
         .min(size / h.max(1.0))
