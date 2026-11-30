@@ -50,6 +50,12 @@ pub(crate) enum Node {
         cond: String,
         body: Vec<Node>,
     },
+    For {
+        init: String,
+        cond: String,
+        step: String,
+        body: Vec<Node>,
+    },
     DoWhile {
         cond: String,
         body: Vec<Node>,
@@ -85,7 +91,92 @@ pub(crate) fn structure(lines: &[Line]) -> Vec<Node> {
     let mut used = HashSet::new();
     collect_targets(&nodes, &mut used);
     drop_unused_labels(&mut nodes, &used);
+    promote_for_loops(&mut nodes);
     nodes
+}
+
+/// Extrait le nom de la variable assignée dans une instruction simple (`x := ...;` ou `x = ...;`).
+fn assigned_var(stmt: &str) -> Option<&str> {
+    let lhs = stmt
+        .split_once(":=")
+        .or_else(|| stmt.split_once('='))
+        .map(|(l, _)| l.trim())?;
+    if !lhs.is_empty()
+        && lhs
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    {
+        Some(lhs)
+    } else {
+        None
+    }
+}
+
+fn contains_continue(nodes: &[Node]) -> bool {
+    nodes.iter().any(|n| match n {
+        Node::Continue(_) => true,
+        Node::If { then, els, .. } => contains_continue(then) || contains_continue(els),
+        _ => false,
+    })
+}
+
+/// Reconnaît `init; while (cond) { body...; step; }` sur la même variable de boucle (sans `continue` interne)
+/// et le réécrit en `for (init; cond; step) { body... }`.
+fn promote_for_loops(nodes: &mut Vec<Node>) {
+    for n in nodes.iter_mut() {
+        match n {
+            Node::If { then, els, .. } => {
+                promote_for_loops(then);
+                promote_for_loops(els);
+            }
+            Node::While { body, .. }
+            | Node::DoWhile { body, .. }
+            | Node::For { body, .. } => promote_for_loops(body),
+            _ => {}
+        }
+    }
+    let mut i = 0;
+    while i + 1 < nodes.len() {
+        let can_promote = matches!(&nodes[i], Node::Stmt(_, _))
+            && matches!(&nodes[i + 1], Node::While { .. })
+            && {
+                let Node::Stmt(_, init) = &nodes[i] else {
+                    unreachable!()
+                };
+                let Node::While { cond, body } = &nodes[i + 1] else {
+                    unreachable!()
+                };
+                if let (Some(v_init), Some(Node::Stmt(_, step))) = (assigned_var(init), body.last())
+                {
+                    assigned_var(step) == Some(v_init)
+                        && cond.contains(v_init)
+                        && !contains_continue(&body[..body.len() - 1])
+                } else {
+                    false
+                }
+            };
+        if can_promote {
+            let Node::Stmt(_, init) = nodes.remove(i) else {
+                unreachable!()
+            };
+            let Node::While { cond, mut body } = nodes.remove(i) else {
+                unreachable!()
+            };
+            let Some(Node::Stmt(_, step)) = body.pop() else {
+                unreachable!()
+            };
+            nodes.insert(
+                i,
+                Node::For {
+                    init: init.trim_end_matches(';').trim().to_string(),
+                    cond,
+                    step: step.trim_end_matches(';').trim().to_string(),
+                    body,
+                },
+            );
+        }
+        i += 1;
+    }
 }
 
 fn negate(cond: &str) -> String {
@@ -289,7 +380,9 @@ fn collect_targets(nodes: &[Node], used: &mut HashSet<u32>) {
                 collect_targets(then, used);
                 collect_targets(els, used);
             }
-            Node::While { body, .. } | Node::DoWhile { body, .. } => collect_targets(body, used),
+            Node::While { body, .. } | Node::DoWhile { body, .. } | Node::For { body, .. } => {
+                collect_targets(body, used)
+            }
             _ => {}
         }
     }
@@ -303,7 +396,9 @@ fn drop_unused_labels(nodes: &mut Vec<Node>, used: &HashSet<u32>) {
                 drop_unused_labels(then, used);
                 drop_unused_labels(els, used);
             }
-            Node::While { body, .. } | Node::DoWhile { body, .. } => drop_unused_labels(body, used),
+            Node::While { body, .. } | Node::DoWhile { body, .. } | Node::For { body, .. } => {
+                drop_unused_labels(body, used)
+            }
             _ => {}
         }
     }
@@ -330,6 +425,16 @@ pub(crate) fn render(nodes: &[Node], depth: usize, out: &mut String) {
             }
             Node::While { cond, body } => {
                 let _ = writeln!(out, "{pad}while ({cond}) {{");
+                render(body, depth + 1, out);
+                let _ = writeln!(out, "{pad}}}");
+            }
+            Node::For {
+                init,
+                cond,
+                step,
+                body,
+            } => {
+                let _ = writeln!(out, "{pad}for ({init}; {cond}; {step}) {{");
                 render(body, depth + 1, out);
                 let _ = writeln!(out, "{pad}}}");
             }
@@ -471,5 +576,26 @@ mod tests {
         let t = text(&lines);
         assert!(t.contains("goto L_0032;"), "{t}");
         assert!(t.contains("L_0032:"), "{t}");
+    }
+
+    #[test]
+    fn for_loop_from_init_while_step() {
+        let lines = vec![
+            s(1, "LVar0 := 0;"),
+            Line::Label(10),
+            Line::Cond(10, "(LVar0 < 10)".into(), 90),
+            s(14, "work(LVar0);"),
+            s(20, "LVar0 := (LVar0 + 1);"),
+            Line::Goto(26, 10),
+            Line::Label(90),
+            s(90, "done();"),
+        ];
+        let t = text(&lines);
+        assert!(
+            t.contains("for (LVar0 := 0; LVar0 < 10; LVar0 := (LVar0 + 1)) {"),
+            "{t}"
+        );
+        assert!(t.contains("work(LVar0);"), "{t}");
+        assert!(!t.contains("while"), "{t}");
     }
 }

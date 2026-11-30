@@ -222,7 +222,14 @@ impl MapperApp {
             return;
         }
         let n = objects.len();
-        self.paste_objects(&Clipboard { objects, anchor }, target);
+        self.paste_objects(
+            &Clipboard {
+                objects,
+                anchor,
+                ..Default::default()
+            },
+            target,
+        );
         self.status = format!("{n} {}", t("objet(s) copié(s) depuis l'autre carte"));
     }
 }

@@ -7,37 +7,73 @@ use fo_core::geom;
 use fo_core::map::MapObject;
 use fo_scene::ObjectRef;
 
-/// Presse-papiers d'objets : les copies et l'hexagone de l'objet principal (point d'ancrage du collage).
+/// Presse-papiers d'objets et de cases (sols/toits) avec leur point d'ancrage.
 #[derive(Clone, Default)]
 pub(crate) struct Clipboard {
     pub objects: Vec<MapObject>,
     pub anchor: u32,
+    pub tiles: Vec<(fo_core::map::TileLayer, u32, u16)>,
+    pub anchor_square: Option<u32>,
 }
 
 impl MapperApp {
     pub(crate) fn copy_selected(&mut self) {
         let e = self.elevation;
         let indices = self.selection.object_indices(e);
-        let Some(anchor) = self
+        let selected_tiles = self.selection.tiles().to_vec();
+        let Some(cur) = &self.current else { return };
+        let objects: Vec<MapObject> = indices
+            .iter()
+            .filter_map(|&i| cur.map.objects[e].get(i).cloned())
+            .collect();
+        let tiles: Vec<(fo_core::map::TileLayer, u32, u16)> = selected_tiles
+            .iter()
+            .filter_map(|t| {
+                let tile = cur.map.tile(e, t.square as usize)?;
+                let id = match t.layer {
+                    fo_core::map::TileLayer::Floor => tile.floor,
+                    fo_core::map::TileLayer::Roof => tile.roof,
+                };
+                (id != fo_core::map::EMPTY_TILE).then_some((t.layer, t.square, id))
+            })
+            .collect();
+        if objects.is_empty() && tiles.is_empty() {
+            return;
+        }
+        let anchor = self
             .selection
             .primary()
             .and_then(|r| self.object(r))
             .map(|o| o.tile())
             .filter(|t| *t >= 0)
             .map(|t| t as u32)
-        else {
-            return;
+            .or_else(|| {
+                tiles.first().map(|(_, sq, _)| {
+                    let (c, r) = (sq % geom::SQUARE_GRID_WIDTH, sq / geom::SQUARE_GRID_WIDTH);
+                    (r * 2) * geom::HEX_GRID_WIDTH + c * 2
+                })
+            })
+            .unwrap_or(0);
+        let anchor_square = tiles.first().map(|(_, sq, _)| *sq);
+        self.status = if tiles.is_empty() {
+            format!("{} {}", objects.len(), t("objet(s) copié(s)"))
+        } else if objects.is_empty() {
+            format!("{} {}", tiles.len(), t("cases"))
+        } else {
+            format!(
+                "{} {} + {} {}",
+                objects.len(),
+                t("objet(s) copié(s)"),
+                tiles.len(),
+                t("cases")
+            )
         };
-        let Some(cur) = &self.current else { return };
-        let objects: Vec<MapObject> = indices
-            .iter()
-            .filter_map(|&i| cur.map.objects[e].get(i).cloned())
-            .collect();
-        if objects.is_empty() {
-            return;
-        }
-        self.status = format!("{} {}", objects.len(), t("objet(s) copié(s)"));
-        self.clip = Some(Clipboard { objects, anchor });
+        self.clip = Some(Clipboard {
+            objects,
+            anchor,
+            tiles,
+            anchor_square,
+        });
     }
 
     pub(crate) fn cut_selected(&mut self) {
@@ -45,7 +81,7 @@ impl MapperApp {
         self.delete_selected();
     }
 
-    /// Colle le presse-papiers : l'objet principal arrive sous le curseur, les autres gardent leur position relative.
+    /// Colle le presse-papiers : l'objet principal arrive sous le curseur, les autres (et les tuiles) gardent leur position relative.
     pub(crate) fn paste_clipboard(&mut self) {
         let Some(clip) = self.clip.clone() else {
             return;
@@ -54,10 +90,14 @@ impl MapperApp {
         self.paste_objects(&clip, target);
     }
 
-    /// Colle des objets sur la carte active : l'objet principal arrive sur `target`, les autres gardent leur position relative.
+    /// Colle des objets et/ou cases sur la carte active autour de `target`.
     pub(crate) fn paste_objects(&mut self, clip: &Clipboard, target: u32) {
         let e = self.elevation;
         let mut created = Vec::new();
+        let mut pasted_tiles = Vec::new();
+        let (tc, tr) = geom::hex_col_row(target);
+        let target_sq = (tr / 2) * geom::SQUARE_GRID_WIDTH + (tc / 2);
+        let w = geom::SQUARE_GRID_WIDTH as i32;
         self.mutate_as("Collage", |m, _| {
             for o in &clip.objects {
                 let tile = (o.tile() >= 0)
@@ -67,18 +107,36 @@ impl MapperApp {
                 let copy = o.duplicate_at(tile, m.max_object_id() + 1);
                 created.push(m.add_object(e, copy));
             }
-            !created.is_empty()
+            if let Some(base_sq) = clip.anchor_square {
+                let (bc, br) = ((base_sq % geom::SQUARE_GRID_WIDTH) as i32, (base_sq / geom::SQUARE_GRID_WIDTH) as i32);
+                let (dc, dr) = (
+                    (target_sq % geom::SQUARE_GRID_WIDTH) as i32 - bc,
+                    (target_sq / geom::SQUARE_GRID_WIDTH) as i32 - br,
+                );
+                for &(layer, sq, id) in &clip.tiles {
+                    let nc = (sq % geom::SQUARE_GRID_WIDTH) as i32 + dc;
+                    let nr = (sq / geom::SQUARE_GRID_WIDTH) as i32 + dr;
+                    if (0..w).contains(&nc) && (0..w).contains(&nr) {
+                        let dst = (nr * w + nc) as u32;
+                        m.set_tile(e, dst as usize, layer, id);
+                        pasted_tiles.push(crate::selection::TileRef { layer, square: dst });
+                    }
+                }
+            }
+            !created.is_empty() || !pasted_tiles.is_empty()
         });
-        if !created.is_empty() {
-            self.selection.set_objects(
-                created
-                    .into_iter()
-                    .map(|i| ObjectRef {
+        if !created.is_empty() || !pasted_tiles.is_empty() {
+            let picks = created
+                .into_iter()
+                .map(|i| {
+                    crate::selection::Pick::Object(ObjectRef {
                         elevation: e as u8,
                         index: i as u32,
                     })
-                    .collect(),
-            );
+                })
+                .chain(pasted_tiles.into_iter().map(crate::selection::Pick::Tile));
+            self.selection
+                .apply(crate::selection::Combine::Replace, picks);
         }
     }
 
