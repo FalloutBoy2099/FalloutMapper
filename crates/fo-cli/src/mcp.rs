@@ -145,6 +145,28 @@ fn tool_definitions() -> Vec<Value> {
                 "required": ["file"]
             }
         }),
+        json!({
+            "name": "lint_script",
+            "description": "Contrôle statique d'un script (.ssl sur disque ou .int compilé du jeu).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "target": { "type": "string", "description": "Chemin .ssl/.int ou nom de script du jeu" },
+                    "includes": { "type": "array", "items": { "type": "string" } }
+                },
+                "required": ["target"]
+            }
+        }),
+        json!({
+            "name": "world_encounters",
+            "description": "Liste les tables de rencontres aléatoires de data/worldmap.txt.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "filter": { "type": "string", "description": "Filtre optionnel sur le nom ou le contenu" }
+                }
+            }
+        }),
     ]
 }
 
@@ -288,6 +310,26 @@ fn call_tool(game: Option<&Arc<GameData>>, name: &str, args: &Value) -> Result<V
                 "inutilisées": facts.unused(),
                 "non_définies": facts.undefined,
             }))
+        }
+        "lint_script" => {
+            let target = args
+                .get("target")
+                .and_then(Value::as_str)
+                .context("paramètre `target` requis")?;
+            let includes: Vec<PathBuf> = args
+                .get("includes")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(PathBuf::from)
+                .collect();
+            tools::lint_script_data(game, target, &includes)
+        }
+        "world_encounters" => {
+            let g = require_game(game)?;
+            let filter = args.get("filter").and_then(Value::as_str);
+            tools::encounters_data(g, filter)
         }
         other => bail!("outil MCP inconnu : {other}"),
     }

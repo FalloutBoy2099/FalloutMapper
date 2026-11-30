@@ -155,6 +155,27 @@ enum Command {
         #[arg(long)]
         no_dither: bool,
     },
+    /// Linter statique d'un script (`.ssl` sur disque ou `.int` compilé du jeu).
+    LintScript {
+        /// Chemin d'un fichier `.ssl`/`.int`, ou nom d'un script du jeu.
+        target: String,
+        #[arg(short = 'I', long = "include")]
+        include: Vec<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Quêtes du jeu (`data/quests.txt` + `quests.msg`).
+    Quests {
+        filter: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Tables de rencontres aléatoires (`data/worldmap.txt`).
+    Encounters {
+        filter: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
     /// Rend une élévation d'une carte en PNG.
     Render {
         map: String,
@@ -234,6 +255,20 @@ fn main() -> Result<()> {
             !*no_dither,
         );
     }
+    if let Command::LintScript {
+        target,
+        include,
+        json,
+    } = &cli.command
+    {
+        let game = match &cli.game {
+            Some(dir) => Some(Arc::new(
+                GameData::open(dir).with_context(|| format!("ouverture de {}", dir.display()))?,
+            )),
+            None => None,
+        };
+        return tools::lint_script(game.as_ref(), target, include, *json);
+    }
     let dir = cli
         .game
         .context("indiquez l'installation du jeu avec --game ou FO2_GAME_DIR")?;
@@ -251,7 +286,11 @@ fn main() -> Result<()> {
                 );
             }
         }
-        Command::Ssl { .. } | Command::SslXref { .. } | Command::Mcp | Command::Img2Frm { .. } => {
+        Command::Ssl { .. }
+        | Command::SslXref { .. }
+        | Command::Mcp
+        | Command::Img2Frm { .. }
+        | Command::LintScript { .. } => {
             unreachable!("traité avant l'ouverture du jeu")
         }
         Command::Analyze { map, json } => tools::analyze(&game, &map, json)?,
@@ -278,6 +317,8 @@ fn main() -> Result<()> {
         }
         Command::StripExitGrids { map, output } => tools::strip_exit_grids(&game, &map, &output)?,
         Command::FindPid { pid, limit, json } => tools::find_pid(&game, &pid, limit, json)?,
+        Command::Quests { filter, json } => tools::quests(&game, filter.as_deref(), json)?,
+        Command::Encounters { filter, json } => tools::encounters(&game, filter.as_deref(), json)?,
         Command::Info { map } => info(&game, &map)?,
         Command::Script {
             name,
@@ -668,6 +709,44 @@ mod tests {
         assert_eq!(frm.directions[0].frames[0].width, 2);
         assert_eq!(frm.directions[0].frames[0].height, 2);
         assert_eq!(frm.directions[0].frames[0].pixels, vec![0, 80, 160, 220]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lint_script_quests_and_encounters_work() {
+        let dir = temp_dir("bloc4");
+        let data = dir.join("data");
+        std::fs::create_dir_all(data.join("data")).unwrap();
+        std::fs::create_dir_all(data.join("text/english/game")).unwrap();
+        std::fs::write(
+            data.join("data/quests.txt"),
+            "0, 100, 10, 1, 2 ; quête test\r\n",
+        )
+        .unwrap();
+        std::fs::write(
+            data.join("text/english/game/quests.msg"),
+            "{100}{}{Trouver le JEK}\r\n",
+        )
+        .unwrap();
+        std::fs::write(
+            data.join("data/worldmap.txt"),
+            "[Encounter Table 0]\r\nlookup_name=Arroyo\r\nmaps=Desert 1\r\nenc_00=Chance:50%, Enc:(1-3) Geckos\r\n",
+        )
+        .unwrap();
+        let ssl_path = dir.join("check.ssl");
+        std::fs::write(
+            &ssl_path,
+            "procedure start;\nprocedure dead;\nprocedure start begin\nend\nprocedure dead begin\nend\n",
+        )
+        .unwrap();
+        let game = Arc::new(GameData::open(&dir).unwrap());
+
+        tools::quests(&game, None, false).unwrap();
+        tools::quests(&game, Some("JEK"), true).unwrap();
+        tools::encounters(&game, None, false).unwrap();
+        tools::encounters(&game, Some("Gecko"), true).unwrap();
+        tools::lint_script(None, ssl_path.to_str().unwrap(), &[], true).unwrap();
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

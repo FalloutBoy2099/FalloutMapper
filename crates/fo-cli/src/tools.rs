@@ -834,3 +834,225 @@ pub fn img2frm(
     );
     Ok(())
 }
+
+/// Contrôle statique d'un script (`.ssl` sur disque ou `.int` compilé du jeu).
+pub fn lint_script_data(
+    game: Option<&Arc<GameData>>,
+    target: &str,
+    includes: &[std::path::PathBuf],
+) -> Result<Value> {
+    let path = std::path::Path::new(target);
+    let (kind, issues) = if path.is_file()
+        && path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("ssl"))
+    {
+        let raw = std::fs::read(path).with_context(|| format!("lecture de {target}"))?;
+        let text: String = raw.iter().map(|&b| b as char).collect();
+        let mut dirs: Vec<std::path::PathBuf> = path
+            .parent()
+            .filter(|p| p.is_dir())
+            .map(std::path::Path::to_path_buf)
+            .into_iter()
+            .collect();
+        dirs.extend(includes.iter().cloned());
+        let provider = fo_script::ssl::DirProvider { dirs };
+        let facts = fo_script::ssl::analyze(&text, &provider);
+        ("ssl", fo_script::lint::lint_ssl(&facts))
+    } else if path.is_file() {
+        let bytes = std::fs::read(path).with_context(|| format!("lecture de {target}"))?;
+        let prog = fo_script::Program::parse(&bytes)?;
+        ("int", fo_script::lint::lint_program(&prog))
+    } else {
+        let g = game.context(
+            "fichier introuvable sur disque ; indiquez --game pour contrôler un `.int` du jeu",
+        )?;
+        let file = if target.to_ascii_lowercase().ends_with(".int") {
+            target.to_string()
+        } else {
+            format!("{target}.int")
+        };
+        let bytes = g
+            .read(&format!("scripts/{file}"))
+            .with_context(|| format!("script {file} introuvable"))?;
+        let prog = fo_script::Program::parse(&bytes)?;
+        ("int", fo_script::lint::lint_program(&prog))
+    };
+
+    let list: Vec<Value> = issues
+        .iter()
+        .map(|i| {
+            json!({
+                "gravité": i.severity.label(),
+                "code": i.code,
+                "procédure": i.procedure,
+                "ligne": i.line,
+                "message": i.message,
+            })
+        })
+        .collect();
+    Ok(json!({
+        "cible": target,
+        "format": kind,
+        "problèmes": list,
+    }))
+}
+
+pub fn lint_script(
+    game: Option<&Arc<GameData>>,
+    target: &str,
+    includes: &[std::path::PathBuf],
+    as_json: bool,
+) -> Result<()> {
+    let v = lint_script_data(game, target, includes)?;
+    print(&v, as_json, || {
+        let list = v["problèmes"].as_array();
+        let n = list.map_or(0, Vec::len);
+        if n == 0 {
+            println!("{target} : aucun problème.");
+            return;
+        }
+        println!("{target} : {n} problème(s)");
+        for i in list.into_iter().flatten() {
+            println!(
+                "  [{}] {} — {}",
+                i["gravité"].as_str().unwrap_or(""),
+                i["code"].as_str().unwrap_or(""),
+                i["message"].as_str().unwrap_or("")
+            );
+        }
+    })
+}
+
+/// Quêtes du jeu (`data/quests.txt` + `text/<lang>/game/quests.msg`).
+pub fn quests(game: &Arc<GameData>, filter: Option<&str>, as_json: bool) -> Result<()> {
+    let bytes = game
+        .read("data/quests.txt")
+        .or_else(|_| game.read("data/QUESTS.TXT"))
+        .context("data/quests.txt introuvable")?;
+    let text: String = bytes.iter().map(|&b| b as char).collect();
+    let msg = game.messages("game/quests.msg");
+    let needle = filter.map(str::to_lowercase);
+    let mut rows = Vec::new();
+    for line in text.lines() {
+        let clean = line.split(['#', ';']).next().unwrap_or("").trim();
+        if clean.is_empty() {
+            continue;
+        }
+        let cols: Vec<&str> = clean.split(',').map(str::trim).collect();
+        if cols.len() < 5 {
+            continue;
+        }
+        let (Ok(loc), Ok(desc_id), Ok(gvar), Ok(display), Ok(complete)) = (
+            cols[0].parse::<i32>(),
+            cols[1].parse::<i32>(),
+            cols[2].parse::<i32>(),
+            cols[3].parse::<i32>(),
+            cols[4].parse::<i32>(),
+        ) else {
+            continue;
+        };
+        let title = msg
+            .as_ref()
+            .and_then(|m| m.get(desc_id))
+            .map(|e| e.text.clone())
+            .unwrap_or_default();
+        if let Some(n) = &needle
+            && !title.to_lowercase().contains(n.as_str())
+            && !gvar.to_string().contains(n.as_str())
+        {
+            continue;
+        }
+        rows.push(json!({
+            "lieu": loc,
+            "message": desc_id,
+            "gvar": gvar,
+            "seuil_affichage": display,
+            "seuil_terminé": complete,
+            "texte": title,
+        }));
+    }
+    print(&json!({ "quêtes": rows }), as_json, || {
+        for q in &rows {
+            println!(
+                "lieu {:>2}  GVAR {:>4} ({}→{})  {}",
+                q["lieu"],
+                q["gvar"],
+                q["seuil_affichage"],
+                q["seuil_terminé"],
+                q["texte"].as_str().unwrap_or("")
+            );
+        }
+        println!("{} quête(s)", rows.len());
+    })
+}
+
+/// Tables de rencontres aléatoires de `data/worldmap.txt`.
+pub fn encounters_data(game: &Arc<GameData>, filter: Option<&str>) -> Result<Value> {
+    let text = game
+        .read_data_text("data/worldmap.txt")
+        .context("data/worldmap.txt introuvable")?;
+    let doc = fo_core::ini_doc::IniDoc::parse(&text);
+    let needle = filter.map(str::to_lowercase);
+    let mut tables = Vec::new();
+    for sec in &doc.sections {
+        if !sec
+            .name
+            .to_ascii_lowercase()
+            .starts_with("encounter table ")
+        {
+            continue;
+        }
+        let lookup = sec.get("lookup_name").unwrap_or_default();
+        let maps = sec.get("maps").unwrap_or_default();
+        let mut entries = Vec::new();
+        for key in sec.keys() {
+            if !key.to_ascii_lowercase().starts_with("enc_") {
+                continue;
+            }
+            if let Some(val) = sec.get(&key) {
+                entries.push(json!({ "clé": key, "définition": val }));
+            }
+        }
+        if let Some(n) = &needle {
+            let matches_head = sec.name.to_lowercase().contains(n.as_str())
+                || lookup.to_lowercase().contains(n.as_str())
+                || maps.to_lowercase().contains(n.as_str());
+            let matches_entry = entries.iter().any(|e| {
+                e["définition"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_lowercase()
+                    .contains(n.as_str())
+            });
+            if !matches_head && !matches_entry {
+                continue;
+            }
+        }
+        tables.push(json!({
+            "table": sec.name,
+            "nom": lookup,
+            "cartes": maps,
+            "rencontres": entries,
+        }));
+    }
+    Ok(json!({ "tables": tables }))
+}
+
+pub fn encounters(game: &Arc<GameData>, filter: Option<&str>, as_json: bool) -> Result<()> {
+    let v = encounters_data(game, filter)?;
+    print(&v, as_json, || {
+        let tables = v["tables"].as_array();
+        for t in tables.into_iter().flatten() {
+            let count = t["rencontres"].as_array().map_or(0, Vec::len);
+            println!(
+                "{} — {} ({} rencontres) [{}]",
+                t["table"].as_str().unwrap_or(""),
+                t["nom"].as_str().unwrap_or(""),
+                count,
+                t["cartes"].as_str().unwrap_or("")
+            );
+        }
+        println!("{} table(s)", tables.map_or(0, Vec::len));
+    })
+}
