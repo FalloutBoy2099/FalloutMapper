@@ -433,21 +433,74 @@ impl MapperApp {
     // ---------------------------------------------------------------- bloqueurs de défilement
 
     pub(crate) fn blocker_input(&mut self, ui: &egui::Ui, response: &egui::Response) -> bool {
+        use crate::edit_ui::BlockerMode;
         let primary = egui::PointerButton::Primary;
-        if response.drag_started_by(primary) {
-            self.edit.blocker_start = ui.input(|i| i.pointer.press_origin());
+        match self.edit.blocker_mode {
+            BlockerMode::Rect => {
+                if response.drag_started_by(primary) {
+                    self.edit.blocker_start = ui.input(|i| i.pointer.press_origin());
+                }
+                if response.drag_stopped_by(primary)
+                    && let Some(start) = self.edit.blocker_start.take()
+                    && let Some(end) = ui.input(|i| i.pointer.latest_pos())
+                {
+                    let (a, b) = (
+                        self.camera.screen_to_world(self.canvas_rect, start),
+                        self.camera.screen_to_world(self.canvas_rect, end),
+                    );
+                    self.place_blockers(Rect::from_two_pos(a, b));
+                }
+                self.edit.blocker_start.is_some()
+            }
+            BlockerMode::Brush | BlockerMode::Erase => {
+                let erase = self.edit.blocker_mode == BlockerMode::Erase;
+                let down =
+                    response.clicked_by(primary) || response.dragged_by(primary);
+                if down && let Some(hex) = self.hover_hex {
+                    if erase {
+                        self.erase_blocker_at(hex);
+                    } else {
+                        self.paint_blocker_at(hex);
+                    }
+                }
+                response.dragged_by(primary)
+            }
         }
-        if response.drag_stopped_by(primary)
-            && let Some(start) = self.edit.blocker_start.take()
-            && let Some(end) = ui.input(|i| i.pointer.latest_pos())
-        {
-            let (a, b) = (
-                self.camera.screen_to_world(self.canvas_rect, start),
-                self.camera.screen_to_world(self.canvas_rect, end),
-            );
-            self.place_blockers(Rect::from_two_pos(a, b));
-        }
-        self.edit.blocker_start.is_some()
+    }
+
+    fn paint_blocker_at(&mut self, hex: u32) {
+        let e = self.elevation;
+        let Some(info) = self
+            .game
+            .as_ref()
+            .and_then(|g| g.data.proto_info(SCROLL_BLOCKER_PID))
+        else {
+            self.status = crate::i18n::t("Prototype de bloqueur de défilement introuvable.").into();
+            return;
+        };
+        self.mutate(Some("blocker_brush"), |m, _| {
+            if m.objects[e]
+                .iter()
+                .any(|o| o.is_scroll_blocker() && o.tile() == hex as i32)
+            {
+                return false;
+            }
+            let id = m.max_object_id() + 1;
+            let Some(o) = MapObject::from_proto(&info, hex, id) else {
+                return false;
+            };
+            m.add_object(e, o);
+            true
+        });
+    }
+
+    fn erase_blocker_at(&mut self, hex: u32) {
+        let e = self.elevation;
+        self.mutate(Some("blocker_erase"), |m, _| {
+            let before = m.objects[e].len();
+            m.objects[e].retain(|o| !(o.is_scroll_blocker() && o.tile() == hex as i32));
+            m.objects[e].len() != before
+        });
     }
 
     /// Pose des bloqueurs de défilement sur le contour du rectangle (en coordonnées du monde).

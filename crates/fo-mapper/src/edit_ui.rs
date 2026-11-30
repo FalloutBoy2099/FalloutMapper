@@ -25,6 +25,15 @@ pub(crate) enum SelectMode {
     Blockers,
 }
 
+/// Mode de l'outil « Bloqueurs ».
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BlockerMode {
+    #[default]
+    Rect,
+    Brush,
+    Erase,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Tool {
     Select,
@@ -104,6 +113,7 @@ pub(crate) struct EditState {
     pub place_orientation: u32,
     /// Début (écran) du rectangle de bloqueurs de défilement en cours.
     pub blocker_start: Option<Pos2>,
+    pub blocker_mode: BlockerMode,
     /// Dernier clic de sélection (point du monde, rang dans la pile) pour parcourir les éléments superposés.
     pub last_click: Option<(Pos2, usize)>,
     pub place_type: ObjectType,
@@ -151,6 +161,7 @@ impl Default for EditState {
             wall: Default::default(),
             place_orientation: 0,
             blocker_start: None,
+            blocker_mode: BlockerMode::Rect,
             last_click: None,
             place_type: ObjectType::Scenery,
             place: None,

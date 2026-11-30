@@ -772,3 +772,65 @@ pub fn find_pid(game: &Arc<GameData>, raw_pid: &str, limit: usize, as_json: bool
         }
     })
 }
+
+fn read_png_rgba(path: &std::path::Path) -> Result<(u16, u16, Vec<u8>)> {
+    let file = std::fs::File::open(path)
+        .with_context(|| format!("ouverture de {}", path.display()))?;
+    let mut decoder = png::Decoder::new(std::io::BufReader::new(file));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder
+        .read_info()
+        .with_context(|| format!("lecture PNG {}", path.display()))?;
+    let buf_size = reader
+        .output_buffer_size()
+        .context("taille de tampon PNG inconnue")?;
+    let mut buf = vec![0u8; buf_size];
+    let info = reader.next_frame(&mut buf)?;
+    let raw = &buf[..info.buffer_size()];
+    let width = u16::try_from(info.width).context("largeur PNG > 65535")?;
+    let height = u16::try_from(info.height).context("hauteur PNG > 65535")?;
+    let rgba = match info.color_type {
+        png::ColorType::Rgba => raw.to_vec(),
+        png::ColorType::Rgb => raw
+            .chunks_exact(3)
+            .flat_map(|c| [c[0], c[1], c[2], 255])
+            .collect(),
+        png::ColorType::GrayscaleAlpha => raw
+            .chunks_exact(2)
+            .flat_map(|c| [c[0], c[0], c[0], c[1]])
+            .collect(),
+        png::ColorType::Grayscale => raw.iter().flat_map(|&g| [g, g, g, 255]).collect(),
+        other => bail!("type de couleur PNG non géré : {other:?}"),
+    };
+    Ok((width, height, rgba))
+}
+
+/// Convertit une image PNG en fichier `.frm` quantifié sur `color.pal` (ou niveaux de gris sans jeu).
+pub fn img2frm(
+    game: Option<&Arc<GameData>>,
+    input: &std::path::Path,
+    output: &std::path::Path,
+    shift_x: i16,
+    shift_y: i16,
+    dither: bool,
+) -> Result<()> {
+    let (w, h, rgba) = read_png_rgba(input)?;
+    let palette = game
+        .and_then(|g| g.read("color.pal").ok())
+        .and_then(|b| fo_core::formats::Palette::parse(&b).ok())
+        .unwrap_or_else(fo_core::formats::Palette::grayscale);
+    let frm = fo_core::frm::Frm::from_rgba(w, h, &rgba, &palette, shift_x, shift_y, dither)?;
+    let bytes = frm.to_bytes()?;
+    // Vérifie la relecture avant d'écrire le fichier.
+    fo_core::frm::Frm::parse(&bytes)?;
+    std::fs::write(output, &bytes)
+        .with_context(|| format!("écriture de {}", output.display()))?;
+    println!(
+        "{} ({w}×{h}) → {} ({} octets, tramage {})",
+        input.display(),
+        output.display(),
+        bytes.len(),
+        if dither { "actif" } else { "inactif" }
+    );
+    Ok(())
+}

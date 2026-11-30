@@ -140,6 +140,21 @@ enum Command {
     },
     /// Lance un serveur MCP (JSON-RPC 2.0 sur stdin/stdout) exposant les outils d'analyse aux assistants IA.
     Mcp,
+    /// Convertit une image PNG en sprite FRM quantifié sur `color.pal` (sans jeu : niveaux de gris).
+    Img2Frm {
+        /// Image PNG source.
+        input: PathBuf,
+        /// Fichier `.frm` de sortie.
+        #[arg(short, long)]
+        output: PathBuf,
+        #[arg(long, default_value_t = 0)]
+        shift_x: i16,
+        #[arg(long, default_value_t = 0)]
+        shift_y: i16,
+        /// Désactive le tramage Floyd-Steinberg.
+        #[arg(long)]
+        no_dither: bool,
+    },
     /// Rend une élévation d'une carte en PNG.
     Render {
         map: String,
@@ -196,6 +211,29 @@ fn main() -> Result<()> {
         };
         return mcp::serve(game);
     }
+    if let Command::Img2Frm {
+        input,
+        output,
+        shift_x,
+        shift_y,
+        no_dither,
+    } = &cli.command
+    {
+        let game = match &cli.game {
+            Some(dir) => Some(Arc::new(
+                GameData::open(dir).with_context(|| format!("ouverture de {}", dir.display()))?,
+            )),
+            None => None,
+        };
+        return tools::img2frm(
+            game.as_ref(),
+            input,
+            output,
+            *shift_x,
+            *shift_y,
+            !*no_dither,
+        );
+    }
     let dir = cli
         .game
         .context("indiquez l'installation du jeu avec --game ou FO2_GAME_DIR")?;
@@ -213,7 +251,7 @@ fn main() -> Result<()> {
                 );
             }
         }
-        Command::Ssl { .. } | Command::SslXref { .. } | Command::Mcp => {
+        Command::Ssl { .. } | Command::SslXref { .. } | Command::Mcp | Command::Img2Frm { .. } => {
             unreachable!("traité avant l'ouverture du jeu")
         }
         Command::Analyze { map, json } => tools::analyze(&game, &map, json)?,
@@ -605,6 +643,31 @@ mod tests {
         tools::ssl_xref(&dir, &[], None, None, false).unwrap();
         tools::ssl_xref(&dir, &[], Some(42), None, true).unwrap();
         tools::ssl_xref(&dir, &[], None, Some(3), true).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn img2frm_converts_png_and_reads_back_valid_frm() {
+        let dir = temp_dir("img2frm");
+        let png_path = dir.join("in.png");
+        let frm_path = dir.join("out.frm");
+        {
+            let f = File::create(&png_path).unwrap();
+            let mut enc = png::Encoder::new(BufWriter::new(f), 2, 2);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            let mut w = enc.write_header().unwrap();
+            w.write_image_data(&[
+                0, 0, 0, 0, 80, 80, 80, 255, 160, 160, 160, 255, 220, 220, 220, 255,
+            ])
+            .unwrap();
+        }
+        tools::img2frm(None, &png_path, &frm_path, 2, -3, false).unwrap();
+        let bytes = std::fs::read(&frm_path).unwrap();
+        let frm = fo_core::frm::Frm::parse(&bytes).unwrap();
+        assert_eq!(frm.directions[0].frames[0].width, 2);
+        assert_eq!(frm.directions[0].frames[0].height, 2);
+        assert_eq!(frm.directions[0].frames[0].pixels, vec![0, 80, 160, 220]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
