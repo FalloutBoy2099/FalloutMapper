@@ -718,6 +718,22 @@ impl GameData {
         Ok(target)
     }
 
+    /// `true` si la carte existe comme fichier propre au dossier de correctifs (`data/maps/`), et pas seulement dans les `.dat`.
+    pub fn is_patch_map(&self, file: &str) -> bool {
+        let Ok(base) = Self::map_base_name(file) else {
+            return false;
+        };
+        let patches = self.root.join(&self.config.master_patches);
+        let Some(dir) = child_dir_ignore_case(&patches, "maps") else {
+            return false;
+        };
+        let want = format!("{base}.map");
+        std::fs::read_dir(dir).ok().is_some_and(|rd| {
+            rd.filter_map(|e| e.ok())
+                .any(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(&want))
+        })
+    }
+
     pub fn read_map_bytes(&self, file: &str) -> Result<Vec<u8>> {
         self.vfs
             .read(&format!("maps/{}.map", file.trim_end_matches(".map")))

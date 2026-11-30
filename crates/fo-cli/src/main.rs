@@ -123,6 +123,12 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Retire toutes les grilles de sortie d'une carte et écrit le résultat dans un fichier `.map`.
+    StripExitGrids {
+        map: String,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
     /// Rend une élévation d'une carte en PNG.
     Render {
         map: String,
@@ -212,6 +218,7 @@ fn main() -> Result<()> {
         Command::Protos { kind, filter, json } => {
             tools::protos(&game, &kind, filter.as_deref(), json)?
         }
+        Command::StripExitGrids { map, output } => tools::strip_exit_grids(&game, &map, &output)?,
         Command::Info { map } => info(&game, &map)?,
         Command::Script {
             name,
@@ -554,6 +561,9 @@ mod tests {
         tools::gvars(&game, Some("TEST"), true).unwrap();
         tools::protos(&game, "scenery", None, true).unwrap();
         assert!(tools::protos(&game, "unknown", None, false).is_err());
+        let out_map = dir.join("stripped.map");
+        tools::strip_exit_grids(&game, "testmap", &out_map).unwrap();
+        assert!(out_map.is_file());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

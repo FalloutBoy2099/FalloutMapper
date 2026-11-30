@@ -8,6 +8,8 @@ pub(crate) struct MapListConfig {
     pub flat: bool,
     pub sort_alpha: bool,
     pub sort_desc: bool,
+    /// N'afficher que les cartes présentes dans le dossier de correctifs du mod (`data/maps/`).
+    pub mod_only: bool,
 }
 
 impl MapListConfig {
@@ -17,11 +19,15 @@ impl MapListConfig {
             flat: bits & 1 != 0,
             sort_alpha: bits & 2 != 0,
             sort_desc: bits & 4 != 0,
+            mod_only: bits & 8 != 0,
         }
     }
 
     pub(crate) fn to_bits(self) -> u8 {
-        u8::from(self.flat) | (u8::from(self.sort_alpha) << 1) | (u8::from(self.sort_desc) << 2)
+        u8::from(self.flat)
+            | (u8::from(self.sort_alpha) << 1)
+            | (u8::from(self.sort_desc) << 2)
+            | (u8::from(self.mod_only) << 3)
     }
 }
 
@@ -46,6 +52,13 @@ impl MapperApp {
                         .on_hover_text(t("Cartes regroupées par lieu"));
                     ui.selectable_value(&mut self.map_list.flat, true, t("Liste"))
                         .on_hover_text(t("Toutes les cartes à la suite"));
+                    if ui
+                        .selectable_label(self.map_list.mod_only, t("Mod"))
+                        .on_hover_text(t("Seulement les cartes du dossier data/maps/ (hors archives .dat)"))
+                        .clicked()
+                    {
+                        self.map_list.mod_only = !self.map_list.mod_only;
+                    }
                 });
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
@@ -72,12 +85,16 @@ impl MapperApp {
         let mut to_load = None;
         let current = self.current.as_ref().map(|c| c.file.clone());
         let loading = self.loading.clone();
-        let (flat, alpha, desc) = (
+        let (flat, alpha, desc, mod_only) = (
             self.map_list.flat,
             self.map_list.sort_alpha,
             self.map_list.sort_desc,
+            self.map_list.mod_only,
         );
         let matches = |m: &fo_core::MapEntry| {
+            if mod_only && !game.data.is_patch_map(&m.file) {
+                return false;
+            }
             needle.is_empty()
                 || m.file.contains(&needle)
                 || m.display
@@ -234,7 +251,7 @@ mod tests {
 
     #[test]
     fn map_list_config_round_trips_all_bit_combinations() {
-        for bits in 0u8..8 {
+        for bits in 0u8..16 {
             let cfg = MapListConfig::from_saved(Some(&bits.to_string()));
             assert_eq!(cfg.to_bits(), bits);
         }

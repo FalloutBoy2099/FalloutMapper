@@ -167,6 +167,7 @@ impl MapperApp {
                     .first()
                     .cloned()
                     .or(root)
+                    .or_else(|| fo_core::launch::detect_game_installations().into_iter().next())
                     .unwrap_or_default(),
                 String::new(),
             ),

@@ -87,9 +87,8 @@ impl MapperApp {
         if !self.edit.enabled {
             return;
         }
-        let script = self
-            .selection
-            .primary()
+        let primary = self.selection.primary();
+        let script = primary
             .and_then(|r| self.object(r))
             .and_then(|o| self.current.as_ref()?.map.find_script(o.script_id()))
             .and_then(|entry| {
@@ -102,7 +101,7 @@ impl MapperApp {
         let has_clip = self.clip.is_some();
         let mut action = None;
         response.context_menu(|ui| {
-            ui.set_min_width(180.0);
+            ui.set_min_width(190.0);
             if ui
                 .add_enabled(has_selection, egui::Button::new(t("Cloner")))
                 .clicked()
@@ -127,6 +126,26 @@ impl MapperApp {
             {
                 action = Some(3);
             }
+            if primary.is_some() {
+                ui.separator();
+                if ui.button(t("Mettre au-dessus")).clicked() {
+                    action = Some(5);
+                }
+                ui.menu_button(t("Ordre de dessin"), |ui| {
+                    if ui.button(t("Premier plan")).clicked() {
+                        action = Some(6);
+                    }
+                    if ui.button(t("Avancer")).clicked() {
+                        action = Some(7);
+                    }
+                    if ui.button(t("Reculer")).clicked() {
+                        action = Some(8);
+                    }
+                    if ui.button(t("Arrière-plan")).clicked() {
+                        action = Some(9);
+                    }
+                });
+            }
             ui.separator();
             if ui
                 .add_enabled(script.is_some(), egui::Button::new(t("Voir le script")))
@@ -144,7 +163,48 @@ impl MapperApp {
             Some(2) => self.paste_clipboard(),
             Some(3) => self.delete_selected(),
             Some(4) => self.open_script_request = script,
+            Some(5) => self.put_selected_on_top(),
+            Some(6) => self.reorder_selected(fo_core::map::DrawOrder::Front),
+            Some(7) => self.reorder_selected(fo_core::map::DrawOrder::Forward),
+            Some(8) => self.reorder_selected(fo_core::map::DrawOrder::Backward),
+            Some(9) => self.reorder_selected(fo_core::map::DrawOrder::Back),
             _ => {}
+        }
+    }
+
+    fn reorder_selected(&mut self, order: fo_core::map::DrawOrder) {
+        let Some(r) = self.selection.primary() else {
+            return;
+        };
+        let (e, idx) = (r.elevation as usize, r.index as usize);
+        let mut moved = None;
+        self.mutate_as("Ordre de dessin", |m, _| {
+            moved = m.reorder_object(e, idx, order);
+            moved.is_some()
+        });
+        if let Some(new_idx) = moved {
+            self.selection.set_object(Some(ObjectRef {
+                elevation: r.elevation,
+                index: new_idx as u32,
+            }));
+        }
+    }
+
+    fn put_selected_on_top(&mut self) {
+        let Some(r) = self.selection.primary() else {
+            return;
+        };
+        let (e, idx) = (r.elevation as usize, r.index as usize);
+        let mut moved = None;
+        self.mutate_as("Mettre au-dessus", |m, _| {
+            moved = m.put_on_top(e, idx);
+            moved.is_some()
+        });
+        if let Some(new_idx) = moved {
+            self.selection.set_object(Some(ObjectRef {
+                elevation: r.elevation,
+                index: new_idx as u32,
+            }));
         }
     }
 

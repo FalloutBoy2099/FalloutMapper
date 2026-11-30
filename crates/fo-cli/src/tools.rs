@@ -580,3 +580,26 @@ pub fn ssl_xref(
         }
     })
 }
+
+/// Retire toutes les grilles de sortie d'une carte et écrit la carte nettoyée dans `output`.
+pub fn strip_exit_grids(
+    game: &Arc<GameData>,
+    name: &str,
+    output: &std::path::Path,
+) -> Result<()> {
+    let mut map = load(game, name)?;
+    let mut removed = 0usize;
+    for list in &mut map.objects {
+        let before = list.len();
+        list.retain(|o| !o.is_exit_grid());
+        removed += before - list.len();
+    }
+    let bytes = fo_core::map::write_map(&map)?;
+    std::fs::write(output, bytes)
+        .with_context(|| format!("écriture de {}", output.display()))?;
+    println!(
+        "{removed} grille(s) de sortie retirée(s) → {}",
+        output.display()
+    );
+    Ok(())
+}

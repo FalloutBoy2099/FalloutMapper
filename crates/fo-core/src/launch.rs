@@ -245,6 +245,73 @@ pub fn restore_ddraw_ini(root: &Path) -> Result<bool> {
     Ok(true)
 }
 
+/// Extrait les chemins de bibliothèques Steam depuis le contenu de `libraryfolders.vdf`.
+pub fn parse_steam_library_folders(vdf: &str) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for line in vdf.lines() {
+        let mut parts = line.split('"');
+        let _ = parts.next();
+        let Some(key) = parts.next() else { continue };
+        let _ = parts.next();
+        let Some(val) = parts.next() else { continue };
+        if key.eq_ignore_ascii_case("path") && !val.is_empty() {
+            let unescaped = val.replace("\\\\", "\\");
+            out.push(PathBuf::from(unescaped));
+        }
+    }
+    out
+}
+
+fn looks_like_fallout_dir(dir: &Path) -> bool {
+    if !dir.is_dir() {
+        return false;
+    }
+    ["master.dat", "MASTER.DAT", "fallout2.cfg", "fallout.cfg"]
+        .iter()
+        .any(|f| dir.join(f).exists())
+}
+
+/// Recherche automatiquement des installations de Fallout 1 / 2 dans les emplacements courants (Steam, GOG).
+pub fn detect_game_installations() -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    let steam_roots = [
+        PathBuf::from(r"C:\Program Files (x86)\Steam"),
+        PathBuf::from(r"C:\Program Files\Steam"),
+        PathBuf::from(r"D:\Steam"),
+        PathBuf::from(r"D:\SteamLibrary"),
+        PathBuf::from(r"E:\SteamLibrary"),
+    ];
+    let mut libraries: Vec<PathBuf> = steam_roots.to_vec();
+    for root in &steam_roots {
+        let vdf = root.join("steamapps").join("libraryfolders.vdf");
+        if let Ok(text) = std::fs::read_to_string(&vdf) {
+            libraries.extend(parse_steam_library_folders(&text));
+        }
+    }
+    for lib in libraries {
+        let common = lib.join("steamapps").join("common");
+        for sub in ["Fallout 2", "Fallout 1", "Fallout"] {
+            candidates.push(common.join(sub));
+        }
+    }
+    for gog in [
+        r"C:\GOG Games\Fallout 2",
+        r"C:\GOG Games\Fallout",
+        r"C:\Program Files (x86)\GOG Galaxy\Games\Fallout 2",
+        r"C:\Program Files (x86)\GOG Galaxy\Games\Fallout",
+        r"D:\GOG Games\Fallout 2",
+    ] {
+        candidates.push(PathBuf::from(gog));
+    }
+    let mut found = Vec::new();
+    for dir in candidates {
+        if looks_like_fallout_dir(&dir) && !found.contains(&dir) {
+            found.push(dir);
+        }
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -392,5 +459,29 @@ mod tests {
         std::fs::remove_dir(path.parent().unwrap()).unwrap();
         std::fs::remove_dir(dir.join("data")).unwrap();
         std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn parses_steam_library_folders_vdf() {
+        let vdf = r#"
+"libraryfolders"
+{
+    "0"
+    {
+        "path"		"C:\\Program Files (x86)\\Steam"
+    }
+    "1"
+    {
+        "path"		"D:\\SteamLibrary"
+    }
+}
+"#;
+        assert_eq!(
+            parse_steam_library_folders(vdf),
+            vec![
+                PathBuf::from(r"C:\Program Files (x86)\Steam"),
+                PathBuf::from(r"D:\SteamLibrary"),
+            ]
+        );
     }
 }

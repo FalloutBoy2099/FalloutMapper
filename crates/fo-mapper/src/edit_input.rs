@@ -456,17 +456,16 @@ impl MapperApp {
                 return false;
             };
             obj.words[word::ORIENTATION] = orientation as i32;
-            index = Some(m.add_object(e, obj));
+            let i = m.add_object(e, obj);
+            // Un prototype qui porte un script le garde dans la même étape d'historique.
+            if proto.info.script_id != -1 {
+                let program = (proto.info.script_id as u32) & 0x00FF_FFFF;
+                m.attach_object_script(e, i, program);
+            }
+            index = Some(i);
             true
         });
         if ok && let Some(i) = index {
-            // Un prototype qui porte un script le garde : l'objet reçoit une entrée dans la liste de son type.
-            if proto.info.script_id != -1 {
-                let program = (proto.info.script_id as u32) & 0x00FF_FFFF;
-                self.mutate_as("Script attaché", |m, _| {
-                    m.attach_object_script(e, i, program)
-                });
-            }
             self.selection.set_object(Some(fo_scene::ObjectRef {
                 elevation: e as u8,
                 index: i as u32,

@@ -139,6 +139,74 @@ impl Map {
         self.header.player_tile = tile as i32;
         self.header.player_elevation = elevation as i32;
     }
+
+    /// Réordonne un objet dans la liste de son élévation (ordre de dessin sur un même hexagone).
+    /// Renvoie le nouvel index si l'objet a changé de position.
+    pub fn reorder_object(
+        &mut self,
+        elevation: usize,
+        index: usize,
+        order: DrawOrder,
+    ) -> Option<usize> {
+        let list = self.objects.get_mut(elevation)?;
+        if index >= list.len() {
+            return None;
+        }
+        let tile = list[index].tile();
+        let target = match order {
+            DrawOrder::Front => list.len() - 1,
+            DrawOrder::Back => 0,
+            DrawOrder::Forward => ((index + 1)..list.len())
+                .find(|&i| list[i].tile() == tile)
+                .unwrap_or((index + 1).min(list.len() - 1)),
+            DrawOrder::Backward => (0..index)
+                .rev()
+                .find(|&i| list[i].tile() == tile)
+                .unwrap_or(index.saturating_sub(1)),
+        };
+        if target == index {
+            return None;
+        }
+        let obj = list.remove(index);
+        list.insert(target, obj);
+        Some(target)
+    }
+
+    /// Place l'objet au-dessus des autres objets du même hexagone (retire `FLAT` et le place après eux).
+    /// Renvoie son nouvel index si l'objet a été modifié.
+    pub fn put_on_top(&mut self, elevation: usize, index: usize) -> Option<usize> {
+        let list = self.objects.get_mut(elevation)?;
+        if index >= list.len() {
+            return None;
+        }
+        let tile = list[index].tile();
+        let had_flat = list[index].has_flag(flags::FLAT);
+        if had_flat {
+            list[index].set_flag(flags::FLAT, false);
+        }
+        let last_same = list
+            .iter()
+            .rposition(|o| o.tile() == tile)
+            .unwrap_or(index);
+        if last_same > index {
+            let obj = list.remove(index);
+            list.insert(last_same, obj);
+            Some(last_same)
+        } else if had_flat {
+            Some(index)
+        } else {
+            None
+        }
+    }
+}
+
+/// Déplacement d'un objet dans l'ordre de dessin de son élévation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DrawOrder {
+    Front,
+    Forward,
+    Backward,
+    Back,
 }
 
 impl MapObject {
@@ -280,5 +348,40 @@ mod tests {
         }
         let back = crate::map::read_map(&bytes, &NoProtos).unwrap();
         assert!(back.header.has_elevation(1) && !back.header.has_elevation(2));
+    }
+
+    #[test]
+    fn reorder_and_put_on_top_move_objects_predictably() {
+        let proto = ProtoHeader {
+            pid: (ObjectType::Scenery as u32) << 24 | 1,
+            msg_id: 0,
+            fid: (ObjectType::Scenery as u32) << 24 | 1,
+            light_distance: 0,
+            light_intensity: 0,
+            flags: 0,
+            subtype: 0,
+            script_id: -1,
+            critter: None,
+        };
+        let mut m = Map::new_empty("t", 1);
+        let mut a = MapObject::from_proto(&proto, 10_000, 1).unwrap();
+        a.set_flag(flags::FLAT, true);
+        let b = MapObject::from_proto(&proto, 10_000, 2).unwrap();
+        let c = MapObject::from_proto(&proto, 10_005, 3).unwrap();
+        m.add_object(0, a);
+        m.add_object(0, b);
+        m.add_object(0, c);
+
+        // put_on_top sur l'objet 0 (même hex que 1) retire FLAT et le passe après 1.
+        let moved = m.put_on_top(0, 0);
+        assert_eq!(moved, Some(1));
+        assert_eq!(m.objects[0][1].words[word::ID], 1);
+        assert!(!m.objects[0][1].has_flag(flags::FLAT));
+
+        // reorder_object Back / Front
+        assert_eq!(m.reorder_object(0, 2, DrawOrder::Back), Some(0));
+        assert_eq!(m.objects[0][0].words[word::ID], 3);
+        assert_eq!(m.reorder_object(0, 0, DrawOrder::Front), Some(2));
+        assert_eq!(m.objects[0][2].words[word::ID], 3);
     }
 }
