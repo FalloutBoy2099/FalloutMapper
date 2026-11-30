@@ -167,6 +167,17 @@ fn tool_definitions() -> Vec<Value> {
                 }
             }
         }),
+        json!({
+            "name": "inspect_save",
+            "description": "Inspecte une sauvegarde Fallout 1/2 (fichier SAVE.DAT ou dossier SLOTxx).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Chemin du fichier SAVE.DAT ou du dossier de slot" }
+                },
+                "required": ["path"]
+            }
+        }),
     ]
 }
 
@@ -330,6 +341,13 @@ fn call_tool(game: Option<&Arc<GameData>>, name: &str, args: &Value) -> Result<V
             let g = require_game(game)?;
             let filter = args.get("filter").and_then(Value::as_str);
             tools::encounters_data(g, filter)
+        }
+        "inspect_save" => {
+            let path = args
+                .get("path")
+                .and_then(Value::as_str)
+                .context("paramètre `path` requis")?;
+            tools::inspect_save_data(Path::new(path))
         }
         other => bail!("outil MCP inconnu : {other}"),
     }

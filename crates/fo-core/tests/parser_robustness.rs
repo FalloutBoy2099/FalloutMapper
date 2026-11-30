@@ -63,6 +63,7 @@ fn binary_and_text_parsers_never_panic_on_malformed_inputs() {
         let _ = Palette::parse(&data);
         let _ = ProtoHeader::parse(&data);
         let _ = MapEdge::parse(&data);
+        let _ = fo_core::save::SaveHeader::parse(&data);
         let _ = read_map(&data, &NoProtos);
         let _ = MsgFile::parse(&data);
         let _ = parse_lst(&data);

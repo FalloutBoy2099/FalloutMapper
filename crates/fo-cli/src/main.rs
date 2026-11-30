@@ -186,6 +186,12 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Inspecte une sauvegarde (`SAVE.DAT` ou dossier de slot) sans nécessiter le dossier du jeu.
+    Save {
+        path: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
     /// Rend une élévation d'une carte en PNG.
     Render {
         map: String,
@@ -279,6 +285,9 @@ fn main() -> Result<()> {
         };
         return tools::lint_script(game.as_ref(), target, include, *json);
     }
+    if let Command::Save { path, json } = &cli.command {
+        return tools::inspect_save(path, *json);
+    }
     let dir = cli
         .game
         .context("indiquez l'installation du jeu avec --game ou FO2_GAME_DIR")?;
@@ -300,7 +309,8 @@ fn main() -> Result<()> {
         | Command::SslXref { .. }
         | Command::Mcp
         | Command::Img2Frm { .. }
-        | Command::LintScript { .. } => {
+        | Command::LintScript { .. }
+        | Command::Save { .. } => {
             unreachable!("traité avant l'ouverture du jeu")
         }
         Command::Analyze { map, json } => tools::analyze(&game, &map, json)?,

@@ -88,6 +88,7 @@ pub struct MapperApp {
     pub(crate) preview: crate::preview::PreviewState,
     pub(crate) recovery: crate::recovery::RecoveryState,
     pub(crate) export: crate::export_ui::ExportState,
+    pub(crate) frm_import: crate::frm_import_ui::FrmImportState,
     pub(crate) walk: crate::walk_ui::WalkState,
     pub(crate) library: crate::library_ui::LibraryState,
     pub(crate) minimap: crate::minimap::MinimapState,
@@ -215,6 +216,7 @@ impl MapperApp {
             preview: Default::default(),
             recovery: Default::default(),
             export: Default::default(),
+            frm_import: Default::default(),
             walk: {
                 let mut w = crate::walk_ui::WalkState::default();
                 w.on = flag(8, w.on);
@@ -596,6 +598,7 @@ impl eframe::App for MapperApp {
         self.recovery_tick(&ctx);
         self.recovery_window(&ctx);
         self.export_window(&ctx);
+        self.frm_import_window(&ctx);
         self.library_window(&ctx);
         self.generator_window(&ctx);
         self.find_window(&ctx);

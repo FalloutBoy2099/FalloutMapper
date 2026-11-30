@@ -204,6 +204,52 @@ impl ProtoHeader {
     }
 }
 
+/// Champs modifiables chirurgicalement dans un fichier `.pro` sans toucher au reste des octets.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct ProtoPatch {
+    pub msg_id: Option<i32>,
+    pub fid: Option<u32>,
+    pub light_distance: Option<i32>,
+    pub light_intensity: Option<i32>,
+    pub flags: Option<u32>,
+    pub script_id: Option<i32>,
+}
+
+/// Applique `patch` sur les octets bruts d'un prototype `.pro` (écriture sans perte).
+pub fn patch_proto_bytes(data: &[u8], patch: &ProtoPatch) -> Result<Vec<u8>> {
+    let header = ProtoHeader::parse(data)?;
+    let mut out = data.to_vec();
+    if let Some(v) = patch.msg_id {
+        out[4..8].copy_from_slice(&v.to_be_bytes());
+    }
+    if let Some(v) = patch.fid {
+        out[8..12].copy_from_slice(&v.to_be_bytes());
+    }
+    if let Some(v) = patch.light_distance {
+        out[12..16].copy_from_slice(&v.to_be_bytes());
+    }
+    if let Some(v) = patch.light_intensity {
+        out[16..20].copy_from_slice(&v.to_be_bytes());
+    }
+    if let Some(v) = patch.flags {
+        out[20..24].copy_from_slice(&v.to_be_bytes());
+    }
+    if let Some(v) = patch.script_id {
+        if !matches!(
+            header.object_type(),
+            Some(ObjectType::Item | ObjectType::Scenery | ObjectType::Critter)
+        ) || out.len() < 32
+        {
+            return Err(Error::format(
+                "ce type de prototype ne porte pas de champ script_id",
+            ));
+        }
+        out[28..32].copy_from_slice(&v.to_be_bytes());
+    }
+    ProtoHeader::parse(&out)?;
+    Ok(out)
+}
+
 /// Sous-type d'un objet (item ou décor), lu dans son prototype.
 pub fn proto_subtype(data: &[u8]) -> Result<(ObjectType, i32)> {
     let h = ProtoHeader::parse(data)?;
@@ -332,5 +378,33 @@ art.frm
         let p = Palette::parse(&d).unwrap();
         assert_eq!(p.colors[1][0], 255);
         assert_eq!(p.colors[0][3], 0);
+    }
+
+    #[test]
+    fn patch_proto_bytes_updates_selected_fields_losslessly() {
+        let mut raw = vec![0u8; 40];
+        // Scenery PID 0x02000001
+        raw[0..4].copy_from_slice(&0x0200_0001u32.to_be_bytes());
+        raw[36..40].copy_from_slice(&[0xDE, 0xAD, 0xBE, 0xEF]);
+        let patched = patch_proto_bytes(
+            &raw,
+            &ProtoPatch {
+                fid: Some(0x0200_0099),
+                light_distance: Some(5),
+                light_intensity: Some(65536),
+                flags: Some(0x0000_0010),
+                script_id: Some(42),
+                msg_id: Some(1200),
+            },
+        )
+        .unwrap();
+        let h = ProtoHeader::parse(&patched).unwrap();
+        assert_eq!(h.fid, 0x0200_0099);
+        assert_eq!(h.light_distance, 5);
+        assert_eq!(h.light_intensity, 65536);
+        assert_eq!(h.flags, 0x0000_0010);
+        assert_eq!(h.script_id, 42);
+        assert_eq!(h.msg_id, 1200);
+        assert_eq!(&patched[36..40], &[0xDE, 0xAD, 0xBE, 0xEF]);
     }
 }

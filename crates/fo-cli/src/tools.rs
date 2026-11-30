@@ -1136,3 +1136,44 @@ pub fn endings(game: &Arc<GameData>, as_json: bool) -> Result<()> {
         }
     })
 }
+
+/// Inspecte une sauvegarde Fallout 1/2 (fichier `SAVE.DAT` ou dossier `SLOT01/`).
+pub fn inspect_save_data(path: &std::path::Path) -> Result<Value> {
+    let (h, maps) = fo_core::save::SaveHeader::open(path)?;
+    Ok(json!({
+        "personnage": h.character_name,
+        "description": h.description,
+        "version": format!("{}.{}{}", h.version_major, h.version_minor, h.release),
+        "date_fichier": format!("{:04}-{:02}-{:02}", h.file_date.0, h.file_date.1, h.file_date.2),
+        "date_jeu": format!("{:04}-{:02}-{:02}", h.game_date.0, h.game_date.1, h.game_date.2),
+        "ticks": h.game_time_ticks,
+        "carte": h.map_name,
+        "numéro_carte": h.map_number,
+        "élévation": h.map_elevation,
+        "cartes_sauvegardées": maps,
+    }))
+}
+
+pub fn inspect_save(path: &std::path::Path, as_json: bool) -> Result<()> {
+    let v = inspect_save_data(path)?;
+    print(&v, as_json, || {
+        println!(
+            "{} — {} (v{})",
+            v["personnage"].as_str().unwrap_or(""),
+            v["description"].as_str().unwrap_or(""),
+            v["version"].as_str().unwrap_or("")
+        );
+        println!(
+            "carte : {} (n° {}, élév. {})  date jeu : {}",
+            v["carte"].as_str().unwrap_or(""),
+            v["numéro_carte"],
+            v["élévation"],
+            v["date_jeu"].as_str().unwrap_or("")
+        );
+        if let Some(arr) = v["cartes_sauvegardées"].as_array()
+            && !arr.is_empty()
+        {
+            println!("{} carte(s) .sav dans ce slot", arr.len());
+        }
+    })
+}

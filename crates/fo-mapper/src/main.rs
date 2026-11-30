@@ -24,6 +24,7 @@ mod file_dialog;
 mod file_ui;
 mod fill_ui;
 mod find_ui;
+mod frm_import_ui;
 mod highlight;
 mod i18n;
 mod i18n_de;

@@ -114,6 +114,10 @@ impl MapperApp {
                     ui.close();
                     self.library.open = true;
                 }
+                if ui.button(crate::i18n::t("Image → FRM…")).clicked() {
+                    ui.close();
+                    self.frm_import.open = true;
+                }
                 if ui.add_enabled(local && self.current.is_some(), egui::Button::new(crate::i18n::t("Comparer avec une version…"))).clicked() {
                     ui.close();
                     self.diff.open = true;

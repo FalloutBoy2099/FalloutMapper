@@ -1435,6 +1435,16 @@ const EN: &[(&str, &str)] = &[
     ("é", "el"),
     ("objet(s) sélectionné(s)", "object(s) selected"),
     ("case(s) sélectionné(s)", "square(s) selected"),
+    ("Mettre au-dessus", "Put on top"),
+    ("Ordre de dessin", "Draw order"),
+    ("Premier plan", "Bring to front"),
+    ("Avancer", "Bring forward"),
+    ("Reculer", "Send backward"),
+    ("Arrière-plan", "Send to back"),
+    ("Mod", "Mod"),
+    ("Pinceau", "Brush"),
+    ("Rectangle", "Rectangle"),
+    ("Image → FRM…", "Image → FRM…"),
 ];
 
 type Table = HashMap<&'static str, &'static str>;

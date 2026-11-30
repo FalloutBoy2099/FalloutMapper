@@ -12,6 +12,8 @@ pub struct MapScriptRef {
     pub file: String,
     /// Nombre d'objets de la carte qui l'utilisent.
     pub uses: usize,
+    /// Nombre d'anomalies détectées par le linter `.int`.
+    pub issues: usize,
 }
 
 struct OpenScript {
@@ -93,11 +95,19 @@ impl ScriptsState {
     /// Recense les scripts utilisés par la carte (script de carte, scripts d'objets, spatiaux, minuteries…).
     pub fn set_map(&mut self, game: &GameData, map: &Map) {
         self.map_scripts.clear();
+        let count_issues = |file: &str| -> usize {
+            game.read(&format!("scripts/{file}"))
+                .ok()
+                .and_then(|b| Program::parse(&b).ok())
+                .map_or(0, |p| fo_script::lint::lint_program(&p).len())
+        };
         if let Some(file) = map.map_script_index().and_then(|i| game.script_file(i)) {
+            let issues = count_issues(&file);
             self.map_scripts.push(MapScriptRef {
                 label: "Carte".into(),
                 file,
                 uses: 1,
+                issues,
             });
         }
         // Un même programme sert souvent à de nombreux objets : on regroupe par fichier.
@@ -130,10 +140,14 @@ impl ScriptsState {
         }
         groups.sort_by_key(|g| g.0.to_lowercase());
         self.map_scripts
-            .extend(groups.into_iter().map(|(file, labels, uses)| MapScriptRef {
-                label: labels.join(", "),
-                file,
-                uses,
+            .extend(groups.into_iter().map(|(file, labels, uses)| {
+                let issues = count_issues(&file);
+                MapScriptRef {
+                    label: labels.join(", "),
+                    file,
+                    uses,
+                    issues,
+                }
             }));
     }
 
@@ -246,12 +260,22 @@ impl ScriptsState {
                     }) {
                         let sel = current.as_deref() == Some(&s.file.to_ascii_lowercase());
                         let shown = label_text(&s.label);
-                        let text = if s.uses > 1 {
-                            format!("{}  ({} ×{})", s.file, shown, s.uses)
+                        let badge = if s.issues > 0 {
+                            format!(" ⚠{}", s.issues)
                         } else {
-                            format!("{}  ({})", s.file, shown)
+                            String::new()
                         };
-                        if ui.selectable_label(sel, text).clicked() {
+                        let text = if s.uses > 1 {
+                            format!("{}  ({} ×{}){badge}", s.file, shown, s.uses)
+                        } else {
+                            format!("{}  ({}){badge}", s.file, shown)
+                        };
+                        let shown_text = if s.issues > 0 {
+                            RichText::new(text).color(Color32::from_rgb(230, 155, 65))
+                        } else {
+                            RichText::new(text)
+                        };
+                        if ui.selectable_label(sel, shown_text).clicked() {
                             to_open = Some(s.file.clone());
                         }
                     }

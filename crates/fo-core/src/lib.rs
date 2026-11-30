@@ -31,6 +31,7 @@ pub mod reach;
 pub mod roads;
 pub mod room;
 mod room_floors;
+pub mod save;
 pub mod stretch;
 pub mod tile_stats;
 pub mod vfs;
