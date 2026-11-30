@@ -192,6 +192,23 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Modifie chirurgicalement un prototype `.pro` dans `data/proto/` (avec copie `.bak`).
+    ProtoEdit {
+        /// PID hexadécimal (ex: 02000001) ou décimal.
+        pid: String,
+        #[arg(long)]
+        fid: Option<String>,
+        #[arg(long)]
+        light_dist: Option<i32>,
+        #[arg(long)]
+        light_int: Option<i32>,
+        #[arg(long)]
+        flags: Option<String>,
+        #[arg(long)]
+        script: Option<i32>,
+        #[arg(long)]
+        msg_id: Option<i32>,
+    },
     /// Rend une élévation d'une carte en PNG.
     Render {
         map: String,
@@ -341,6 +358,25 @@ fn main() -> Result<()> {
         Command::Encounters { filter, json } => tools::encounters(&game, filter.as_deref(), json)?,
         Command::Party { json } => tools::party(&game, json)?,
         Command::Endings { json } => tools::endings(&game, json)?,
+        Command::ProtoEdit {
+            pid,
+            fid,
+            light_dist,
+            light_int,
+            flags,
+            script,
+            msg_id,
+        } => {
+            let patch = fo_core::formats::ProtoPatch {
+                msg_id,
+                fid: fid.as_deref().map(tools::parse_pid).transpose()?,
+                light_distance: light_dist,
+                light_intensity: light_int,
+                flags: flags.as_deref().map(tools::parse_pid).transpose()?,
+                script_id: script,
+            };
+            tools::proto_edit(&game, &pid, &patch)?;
+        }
         Command::Info { map } => info(&game, &map)?,
         Command::Script {
             name,

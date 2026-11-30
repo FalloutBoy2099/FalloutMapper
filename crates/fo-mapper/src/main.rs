@@ -45,6 +45,7 @@ mod prefs;
 mod preview;
 mod procgen_ui;
 mod profiles;
+mod proto_ui;
 mod recovery;
 mod room_ui;
 mod script_editor;

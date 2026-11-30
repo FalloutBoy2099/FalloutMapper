@@ -377,6 +377,40 @@ impl GameData {
         self.lists.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 
+    /// Vide le cache des prototypes après modification d'un `.pro`.
+    pub fn forget_protos(&self) {
+        self.protos
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+    }
+
+    /// Chemin virtuel (`proto/<famille>/<fichier>`) d'un prototype d'après son PID.
+    pub fn proto_path(&self, pid: u32) -> Option<String> {
+        let ty = ObjectType::from_index(pid >> 24)?;
+        let index = (pid & 0x00FF_FFFF) as usize;
+        let dir = ty.dir_name();
+        let list = self.list(&format!("proto/{dir}/{dir}.lst"));
+        let name = list.get(index.checked_sub(1)?)?;
+        Some(format!("proto/{dir}/{name}"))
+    }
+
+    /// Modifie chirurgicalement un `.pro` et l'enregistre dans `data/proto/...` (avec `.bak`, sans toucher aux `.dat`).
+    pub fn save_proto_patch(
+        &self,
+        pid: u32,
+        patch: &crate::formats::ProtoPatch,
+    ) -> Result<PathBuf> {
+        let rel = self
+            .proto_path(pid)
+            .ok_or_else(|| Error::format(format!("prototype introuvable : {pid:08X}")))?;
+        let raw = self.read(&rel)?;
+        let patched = crate::formats::patch_proto_bytes(&raw, patch)?;
+        let target = self.save_data_file(&rel, &patched)?;
+        self.forget_protos();
+        Ok(target)
+    }
+
     /// Noms des cartes dans la langue du jeu : `city.txt` dit quelle entrée (zone n, entrée k) mène à quelle carte ; le nom de
     /// l'entrée est `worldmap.msg` n° `200 + 10 × n + k` et celui de la ville `map.msg` n° `1500 + n`. Donne « Ville — Lieu »
     /// (« Arroyo — Village »), ou le seul lieu quand il porte le nom de la ville. Clé : nom de fichier de la carte.

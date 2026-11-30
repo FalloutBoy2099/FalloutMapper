@@ -1177,3 +1177,15 @@ pub fn inspect_save(path: &std::path::Path, as_json: bool) -> Result<()> {
         }
     })
 }
+
+/// Modifie chirurgicalement un prototype `.pro` et l'enregistre dans `data/proto/...` (avec copie `.bak`).
+pub fn proto_edit(
+    game: &Arc<GameData>,
+    raw_pid: &str,
+    patch: &fo_core::formats::ProtoPatch,
+) -> Result<()> {
+    let pid = parse_pid(raw_pid)?;
+    let target = game.save_proto_patch(pid, patch)?;
+    println!("Prototype {pid:08X} enregistré → {}", target.display());
+    Ok(())
+}
