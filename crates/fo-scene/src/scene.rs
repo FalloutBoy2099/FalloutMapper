@@ -419,4 +419,54 @@ mod blend_tests {
         );
         assert_eq!(blend_for(flags::TRANS_NONE), (Blend::Normal, 255));
     }
+
+    #[test]
+    fn layer_set_round_trips_and_masks_unknown_bits() {
+        let mut ls = LayerSet::all();
+        for layer in Layer::ALL {
+            assert!(ls.contains(layer));
+        }
+        ls.set(Layer::Roof, false);
+        assert!(!ls.contains(Layer::Roof));
+        assert_eq!(LayerSet::from_bits(ls.bits()), ls);
+        assert_eq!(LayerSet::from_bits(0xFF), LayerSet::all());
+    }
+
+    #[test]
+    fn bounds_uses_world_default_when_empty_and_fits_items_otherwise() {
+        assert_eq!(bounds(&[]), (0, 0, WORLD_WIDTH, WORLD_HEIGHT));
+        let sprite = Arc::new(Sprite {
+            id: 1,
+            width: 30,
+            height: 20,
+            origin_x: 0,
+            origin_y: 0,
+            rgba: vec![0; 30 * 20 * 4],
+            indices: vec![0; 30 * 20],
+            anim_mask: 0,
+        });
+        let items = vec![
+            DrawItem {
+                layer: Layer::Floor,
+                sprite: sprite.clone(),
+                x: 100,
+                y: 200,
+                alpha: 255,
+                blend: Blend::Normal,
+                object: None,
+                tile: 0,
+            },
+            DrawItem {
+                layer: Layer::Wall,
+                sprite,
+                x: 250,
+                y: 150,
+                alpha: 255,
+                blend: Blend::Normal,
+                object: None,
+                tile: 1,
+            },
+        ];
+        assert_eq!(bounds(&items), (100, 150, 180, 70));
+    }
 }

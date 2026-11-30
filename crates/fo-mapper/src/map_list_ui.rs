@@ -2,6 +2,29 @@ use eframe::egui::{self};
 
 use crate::app::*;
 
+/// Options d'affichage et de tri de la liste des cartes.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct MapListConfig {
+    pub flat: bool,
+    pub sort_alpha: bool,
+    pub sort_desc: bool,
+}
+
+impl MapListConfig {
+    pub(crate) fn from_saved(text: Option<&str>) -> Self {
+        let bits = text.and_then(|s| s.parse::<u8>().ok()).unwrap_or(0);
+        Self {
+            flat: bits & 1 != 0,
+            sort_alpha: bits & 2 != 0,
+            sort_desc: bits & 4 != 0,
+        }
+    }
+
+    pub(crate) fn to_bits(self) -> u8 {
+        u8::from(self.flat) | (u8::from(self.sort_alpha) << 1) | (u8::from(self.sort_desc) << 2)
+    }
+}
+
 impl MapperApp {
     pub(crate) fn map_list(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let t = crate::i18n::t;
@@ -19,24 +42,24 @@ impl MapperApp {
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
-                    ui.selectable_value(&mut self.map_list_flat, false, t("Dossiers"))
+                    ui.selectable_value(&mut self.map_list.flat, false, t("Dossiers"))
                         .on_hover_text(t("Cartes regroupées par lieu"));
-                    ui.selectable_value(&mut self.map_list_flat, true, t("Liste"))
+                    ui.selectable_value(&mut self.map_list.flat, true, t("Liste"))
                         .on_hover_text(t("Toutes les cartes à la suite"));
                 });
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
-                    ui.selectable_value(&mut self.map_sort_alpha, true, t("A–Z"))
+                    ui.selectable_value(&mut self.map_list.sort_alpha, true, t("A–Z"))
                         .on_hover_text(t("Ordre alphabétique"));
-                    ui.selectable_value(&mut self.map_sort_alpha, false, t("Ordre du jeu"))
+                    ui.selectable_value(&mut self.map_list.sort_alpha, false, t("Ordre du jeu"))
                         .on_hover_text(t("Ordre des cartes dans le jeu (numéro de maps.txt)"));
-                    let (arrow, tip) = if self.map_sort_desc {
+                    let (arrow, tip) = if self.map_list.sort_desc {
                         ("↓", t("Décroissant"))
                     } else {
                         ("↑", t("Croissant"))
                     };
                     if ui.button(arrow).on_hover_text(tip).clicked() {
-                        self.map_sort_desc = !self.map_sort_desc;
+                        self.map_list.sort_desc = !self.map_list.sort_desc;
                     }
                 });
                 ui.add_space(2.0);
@@ -49,7 +72,11 @@ impl MapperApp {
         let mut to_load = None;
         let current = self.current.as_ref().map(|c| c.file.clone());
         let loading = self.loading.clone();
-        let (flat, alpha, desc) = (self.map_list_flat, self.map_sort_alpha, self.map_sort_desc);
+        let (flat, alpha, desc) = (
+            self.map_list.flat,
+            self.map_list.sort_alpha,
+            self.map_list.sort_desc,
+        );
         let matches = |m: &fo_core::MapEntry| {
             needle.is_empty()
                 || m.file.contains(&needle)
@@ -198,5 +225,23 @@ impl MapperApp {
         if let Some(f) = to_load {
             self.request_load(&f, ctx);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn map_list_config_round_trips_all_bit_combinations() {
+        for bits in 0u8..8 {
+            let cfg = MapListConfig::from_saved(Some(&bits.to_string()));
+            assert_eq!(cfg.to_bits(), bits);
+        }
+        assert_eq!(MapListConfig::from_saved(None), MapListConfig::default());
+        assert_eq!(
+            MapListConfig::from_saved(Some("invalid")),
+            MapListConfig::default()
+        );
     }
 }

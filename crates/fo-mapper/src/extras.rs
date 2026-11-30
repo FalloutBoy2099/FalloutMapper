@@ -148,10 +148,11 @@ impl MapperApp {
         }
     }
 
-    /// Étire la sélection d'objets (une pièce, un bâtiment) : les murs et le mobilier de la bande du milieu sont répétés.
+    /// Étire la sélection (objets, sols et toits) : la bande du milieu est répétée sur chaque axe.
     pub(crate) fn stretch_section(&mut self, ui: &mut egui::Ui) {
-        let n = self.selection.objects().len();
-        if n < 2 {
+        let obj_n = self.selection.objects().len();
+        let tile_n = self.selection.tiles().len();
+        if obj_n < 2 && tile_n < 2 {
             return;
         }
         ui.collapsing(t("Étirer la sélection (pièce)"), |ui| {
@@ -177,6 +178,7 @@ impl MapperApp {
     fn stretch_selection(&mut self, du: u32, dv: u32) {
         let e = self.elevation;
         let indices = self.selection.object_indices(e);
+        let selected_tiles = self.selection.tiles().to_vec();
         let Some(cur) = &self.current else { return };
         let originals: Vec<MapObject> = indices
             .iter()
@@ -187,42 +189,101 @@ impl MapperApp {
             .filter(|o| o.tile() >= 0)
             .map(|o| o.tile() as u32)
             .collect();
-        if hexes.len() != originals.len() || hexes.is_empty() {
+        if hexes.len() != originals.len() {
             self.status =
                 t("Étirement impossible : un objet de la sélection n'est pas sur la carte.")
                     .to_string();
             return;
         }
-        let placed = fo_core::stretch::stretch(&hexes, du, dv);
+        let placed = if hexes.len() >= 2 {
+            fo_core::stretch::stretch(&hexes, du, dv)
+        } else {
+            Vec::new()
+        };
+        let mut tile_ops = Vec::new();
+        for layer in [fo_core::map::TileLayer::Floor, fo_core::map::TileLayer::Roof] {
+            let src: Vec<(u32, u16)> = selected_tiles
+                .iter()
+                .filter(|t| t.layer == layer)
+                .filter_map(|t| {
+                    let tile = cur.map.tile(e, t.square as usize)?;
+                    let id = match layer {
+                        fo_core::map::TileLayer::Floor => tile.floor,
+                        fo_core::map::TileLayer::Roof => tile.roof,
+                    };
+                    Some((t.square, id))
+                })
+                .collect();
+            if src.len() >= 2 {
+                let squares: Vec<u32> = src.iter().map(|(sq, _)| *sq).collect();
+                let stretched = fo_core::stretch::stretch_squares(&squares, du, dv);
+                if !stretched.is_empty() {
+                    tile_ops.push((layer, src, stretched));
+                }
+            }
+        }
+        if placed.is_empty() && tile_ops.is_empty() {
+            return;
+        }
         let before = placed.len();
         let mut created = Vec::new();
+        let mut new_tiles = Vec::new();
         let mut removed = indices.clone();
         removed.sort_unstable();
         self.mutate_as("Étirement", |m, _| {
-            for &i in removed.iter().rev() {
-                m.remove_object(e, i);
+            let mut changed = false;
+            if !placed.is_empty() {
+                for &i in removed.iter().rev() {
+                    m.remove_object(e, i);
+                }
+                for p in &placed {
+                    let copy = originals[p.source].duplicate_at(p.hex, m.max_object_id() + 1);
+                    created.push(m.add_object(e, copy));
+                }
+                changed = true;
             }
-            for p in &placed {
-                let copy = originals[p.source].duplicate_at(p.hex, m.max_object_id() + 1);
-                created.push(m.add_object(e, copy));
+            for (layer, src, stretched) in &tile_ops {
+                for &(sq, _) in src {
+                    m.set_tile(e, sq as usize, *layer, fo_core::map::EMPTY_TILE);
+                }
+                for p in stretched {
+                    let id = src[p.source].1;
+                    m.set_tile(e, p.square as usize, *layer, id);
+                    new_tiles.push(crate::selection::TileRef {
+                        layer: *layer,
+                        square: p.square,
+                    });
+                }
+                changed = true;
             }
-            !created.is_empty()
+            changed
         });
-        if !created.is_empty() {
-            self.selection.set_objects(
-                created
-                    .into_iter()
-                    .map(|i| ObjectRef {
+        if !created.is_empty() || !new_tiles.is_empty() {
+            self.selection.clear();
+            let picks = created
+                .into_iter()
+                .map(|i| {
+                    crate::selection::Pick::Object(ObjectRef {
                         elevation: e as u8,
                         index: i as u32,
                     })
-                    .collect(),
-            );
-            self.status = format!(
-                "{} → {before} {}",
-                originals.len(),
-                t("objets après étirement")
-            );
+                })
+                .chain(new_tiles.iter().copied().map(crate::selection::Pick::Tile));
+            self.selection.apply(crate::selection::Combine::Replace, picks);
+            if before > 0 {
+                self.status = format!(
+                    "{} → {before} {}",
+                    originals.len(),
+                    t("objets après étirement")
+                );
+            } else {
+                self.status = format!(
+                    "{} → {} {}",
+                    selected_tiles.len(),
+                    new_tiles.len(),
+                    t("cases")
+                );
+            }
         }
     }
 

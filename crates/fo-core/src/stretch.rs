@@ -14,6 +14,13 @@ pub struct Placed {
     pub hex: u32,
 }
 
+/// Une case carrée (sol ou toit) après étirement : indice d'origine et nouvelle case (0..10 000).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlacedSquare {
+    pub source: usize,
+    pub square: u32,
+}
+
 #[derive(Clone, Copy)]
 struct Item {
     source: usize,
@@ -55,6 +62,37 @@ pub fn stretch(hexes: &[u32], du: u32, dv: u32) -> Vec<Placed> {
             geom::screen_to_hex(x, y).map(|hex| Placed {
                 source: i.source,
                 hex,
+            })
+        })
+        .collect()
+}
+
+/// Étire un ensemble de cases carrées (sols ou toits) de `du` pas d'hexagones le long de ↘ (lignes) et `dv` le long de ↙
+/// (colonnes). Une case carrée vaut deux pas d'hexagone sur chaque axe ; les résultats hors de la grille 100×100 sont ignorés.
+pub fn stretch_squares(squares: &[u32], du: u32, dv: u32) -> Vec<PlacedSquare> {
+    if squares.is_empty() {
+        return Vec::new();
+    }
+    let w = geom::SQUARE_GRID_WIDTH as i32;
+    let mut items: Vec<Item> = squares
+        .iter()
+        .enumerate()
+        .map(|(source, &sq)| Item {
+            source,
+            u: (sq / geom::SQUARE_GRID_WIDTH) as i32,
+            v: (sq % geom::SQUARE_GRID_WIDTH) as i32,
+        })
+        .collect();
+    let du_sq = if du > 0 { (du / 2).max(1) } else { 0 };
+    let dv_sq = if dv > 0 { (dv / 2).max(1) } else { 0 };
+    items = stretch_axis(items, du_sq, |i| i.u, |i, d| i.u += d);
+    items = stretch_axis(items, dv_sq, |i| i.v, |i, d| i.v += d);
+    items
+        .into_iter()
+        .filter_map(|i| {
+            ((0..w).contains(&i.u) && (0..w).contains(&i.v)).then_some(PlacedSquare {
+                source: i.source,
+                square: (i.u * w + i.v) as u32,
             })
         })
         .collect()
@@ -154,5 +192,25 @@ mod tests {
             hexes,
             "tout le groupe est sur une seule valeur de u : rien à répéter"
         );
+    }
+
+    #[test]
+    fn stretch_squares_extends_floor_and_keeps_boundaries() {
+        // Un carré de 4×4 cases (lignes 10..14, colonnes 20..24).
+        let mut squares = Vec::new();
+        for r in 10u32..14 {
+            for c in 20u32..24 {
+                squares.push(r * 100 + c);
+            }
+        }
+        let out = stretch_squares(&squares, 4, 2);
+        // du=4 → +2 lignes (6×4), dv=2 → +1 colonne (6×5 = 30 cases)
+        assert_eq!(out.len(), 30);
+        let rows: Vec<u32> = out.iter().map(|p| p.square / 100).collect();
+        let cols: Vec<u32> = out.iter().map(|p| p.square % 100).collect();
+        assert_eq!(*rows.iter().min().unwrap(), 10);
+        assert_eq!(*rows.iter().max().unwrap(), 15);
+        assert_eq!(*cols.iter().min().unwrap(), 20);
+        assert_eq!(*cols.iter().max().unwrap(), 24);
     }
 }

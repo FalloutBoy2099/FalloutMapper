@@ -100,6 +100,29 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Liste ou exporte les prototypes (.pro) d'une famille (item, critter, scenery, wall, tile, misc).
+    Protos {
+        kind: String,
+        filter: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Références croisées GVAR/MVAR sur tout un dossier de scripts SSL (ne demande pas le jeu).
+    SslXref {
+        /// Dossier contenant des fichiers `.ssl`.
+        dir: PathBuf,
+        /// Dossier d'inclusion (répétable).
+        #[arg(short = 'I', long = "include")]
+        include: Vec<PathBuf>,
+        /// Filtre sur une variable globale précise.
+        #[arg(long)]
+        gvar: Option<i64>,
+        /// Filtre sur une variable de carte précise.
+        #[arg(long)]
+        mvar: Option<i64>,
+        #[arg(long)]
+        json: bool,
+    },
     /// Rend une élévation d'une carte en PNG.
     Render {
         map: String,
@@ -137,6 +160,16 @@ fn main() -> Result<()> {
     {
         return ssl(file, include, procedure.as_deref(), *gvar);
     }
+    if let Command::SslXref {
+        dir,
+        include,
+        gvar,
+        mvar,
+        json,
+    } = &cli.command
+    {
+        return tools::ssl_xref(dir, include, *gvar, *mvar, *json);
+    }
     let dir = cli
         .game
         .context("indiquez l'installation du jeu avec --game ou FO2_GAME_DIR")?;
@@ -154,7 +187,9 @@ fn main() -> Result<()> {
                 );
             }
         }
-        Command::Ssl { .. } => unreachable!("traité avant l'ouverture du jeu"),
+        Command::Ssl { .. } | Command::SslXref { .. } => {
+            unreachable!("traité avant l'ouverture du jeu")
+        }
         Command::Analyze { map, json } => tools::analyze(&game, &map, json)?,
         Command::Graph { dot, json } => tools::graph(&game, dot, json)?,
         Command::Reach {
@@ -174,6 +209,9 @@ fn main() -> Result<()> {
             println!("{}", link.command(&command.join(" "))?);
         }
         Command::Gvars { filter, json } => tools::gvars(&game, filter.as_deref(), json)?,
+        Command::Protos { kind, filter, json } => {
+            tools::protos(&game, &kind, filter.as_deref(), json)?
+        }
         Command::Info { map } => info(&game, &map)?,
         Command::Script {
             name,
@@ -514,6 +552,27 @@ mod tests {
         tools::reach(&game, "testmap", 0, true).unwrap();
         tools::gvars(&game, None, false).unwrap();
         tools::gvars(&game, Some("TEST"), true).unwrap();
+        tools::protos(&game, "scenery", None, true).unwrap();
+        assert!(tools::protos(&game, "unknown", None, false).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ssl_xref_scans_multiple_scripts() {
+        let dir = temp_dir("ssl_xref");
+        std::fs::write(
+            dir.join("a.ssl"),
+            "procedure start begin\n  set_global_var(42, 1);\n  set_map_var(3, 2);\nend\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("b.ssl"),
+            "procedure use_p_proc begin\n  if (global_var(42) == 1) then display_msg(\"ok\");\nend\n",
+        )
+        .unwrap();
+        tools::ssl_xref(&dir, &[], None, None, false).unwrap();
+        tools::ssl_xref(&dir, &[], Some(42), None, true).unwrap();
+        tools::ssl_xref(&dir, &[], None, Some(3), true).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

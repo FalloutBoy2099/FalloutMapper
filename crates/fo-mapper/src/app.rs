@@ -70,9 +70,7 @@ pub struct MapperApp {
     pub(crate) toolbar_dialog: bool,
     pub(crate) fill: crate::fill_ui::FillState,
     pub(crate) palette: crate::command_palette::PaletteState,
-    pub(crate) map_list_flat: bool,
-    pub(crate) map_sort_alpha: bool,
-    pub(crate) map_sort_desc: bool,
+    pub(crate) map_list: crate::map_list_ui::MapListConfig,
     pub(crate) active_tab: usize,
     /// Onglet affiché à droite de la carte active (vue côte à côte).
     pub(crate) split: Option<usize>,
@@ -200,15 +198,7 @@ impl MapperApp {
             toolbar_dialog: false,
             fill: Default::default(),
             palette: Default::default(),
-            map_list_flat: saved(KEY_MAPLIST)
-                .and_then(|s| s.parse::<u8>().ok())
-                .is_some_and(|v| v & 1 != 0),
-            map_sort_alpha: saved(KEY_MAPLIST)
-                .and_then(|s| s.parse::<u8>().ok())
-                .is_some_and(|v| v & 2 != 0),
-            map_sort_desc: saved(KEY_MAPLIST)
-                .and_then(|s| s.parse::<u8>().ok())
-                .is_some_and(|v| v & 4 != 0),
+            map_list: crate::map_list_ui::MapListConfig::from_saved(saved(KEY_MAPLIST).as_deref()),
             active_tab: 0,
             split: None,
             analysis: Default::default(),
@@ -761,13 +751,7 @@ impl eframe::App for MapperApp {
             KEY_TOOLBAR,
             crate::toolbar::tools_to_string(&self.toolbar_tools),
         );
-        crate::settings::set_string(
-            KEY_MAPLIST,
-            (u8::from(self.map_list_flat)
-                | u8::from(self.map_sort_alpha) << 1
-                | u8::from(self.map_sort_desc) << 2)
-                .to_string(),
-        );
+        crate::settings::set_string(KEY_MAPLIST, self.map_list.to_bits().to_string());
         let bits = [
             self.show_scripted,
             self.show_left,

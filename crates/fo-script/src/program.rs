@@ -1,7 +1,7 @@
 //! Structure d'un fichier `.int` : code de démarrage, table des procédures, noms, chaînes, puis corps des procédures.
 
 use crate::opcode::{self, O_FLOATOP, O_INTOP, O_STRINGOP};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ScriptError {
@@ -171,6 +171,9 @@ fn read_table(c: &mut Cursor) -> Result<StringTable> {
     if length == 0xFFFF_FFFF {
         return Ok(t);
     }
+    if (length as usize) > c.data.len().saturating_sub(c.pos) {
+        return Err(ScriptError::Truncated(c.pos));
+    }
     let mut total = 0u32;
     while total < length {
         let len = c.u16()? as usize;
@@ -180,10 +183,15 @@ fn read_table(c: &mut Cursor) -> Result<StringTable> {
         let bytes = c.bytes(len)?;
         let end = bytes.iter().position(|&b| b == 0).unwrap_or(len);
         let text: String = bytes[..end].iter().map(|&b| b as char).collect();
-        let offset = total + 6;
+        let offset = total
+            .checked_add(6)
+            .ok_or_else(|| ScriptError::Invalid("décalage de chaîne invalide".into()))?;
         t.by_offset.insert(offset, text);
         t.order.push(offset);
-        total += 2 + len as u32;
+        total = total
+            .checked_add(2)
+            .and_then(|v| v.checked_add(len as u32))
+            .ok_or_else(|| ScriptError::Invalid("table de chaînes trop longue".into()))?;
     }
     if c.u32()? != 0xFFFF_FFFF {
         return Err(ScriptError::Invalid(
@@ -224,12 +232,12 @@ fn read_header_tail(
     let is_value = |i: &Instruction| matches!(i.code, O_STRINGOP | O_FLOATOP | O_INTOP);
     let mut pending: Vec<Instruction> = Vec::new();
     let mut exported = Vec::new();
-    let mut used_names: Vec<u32> = proc_name_offsets.to_vec();
+    let mut used_names: HashSet<u32> = proc_name_offsets.iter().copied().collect();
     for ins in tail {
         match ins.code {
             O_EXPORT_VAR => {
                 if let Some(n) = pending.pop().filter(|n| n.code == O_STRINGOP) {
-                    used_names.push(n.arg);
+                    used_names.insert(n.arg);
                 }
             }
             O_STORE_EXTERNAL => {
@@ -237,7 +245,7 @@ fn read_header_tail(
                     let name = pending.pop().unwrap();
                     let value = pending.pop().unwrap();
                     if name.code == O_STRINGOP && is_value(&value) {
-                        used_names.push(name.arg);
+                        used_names.insert(name.arg);
                         exported.push(ExportedVar {
                             name: names.get(name.arg).unwrap_or("?").to_string(),
                             value,
@@ -309,12 +317,9 @@ impl Program {
         starts.sort_unstable();
         starts.dedup();
         let size_of = |start: u32| -> u32 {
-            let next = starts
-                .iter()
-                .copied()
-                .find(|&s| s > start)
-                .unwrap_or(data.len() as u32);
-            next - start
+            let idx = starts.partition_point(|&s| s <= start);
+            let next = starts.get(idx).copied().unwrap_or(data.len() as u32);
+            next.saturating_sub(start)
         };
 
         let first_body = starts.first().copied().unwrap_or(data.len() as u32) as usize;
@@ -381,5 +386,25 @@ impl Program {
 
     pub fn is_int_literal(ins: &Instruction) -> bool {
         ins.code == O_INTOP
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_rejects_empty_and_truncated_scripts() {
+        assert!(Program::parse(&[]).is_err());
+        assert!(Program::parse(&[0x80, 0x00, 0x80, 0x01]).is_err());
+    }
+
+    #[test]
+    fn read_table_rejects_oversized_length_without_panicking() {
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&0x0010_0000u32.to_be_bytes());
+        buf.extend_from_slice(&[0u8; 8]);
+        let mut c = Cursor { data: &buf, pos: 0 };
+        assert!(matches!(read_table(&mut c), Err(ScriptError::Truncated(_))));
     }
 }

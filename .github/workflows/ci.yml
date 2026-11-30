@@ -31,8 +31,10 @@ jobs:
           cargo clippy --workspace --all-targets -- -D warnings
           cargo clippy -p fo-mapper --no-default-features --all-targets -- -D warnings
 
-      - name: Unit tests
-        run: cargo test --workspace --lib
+      - name: Unit & robustness tests
+        run: |
+          cargo test --workspace --lib
+          cargo test -p fo-core --test parser_robustness
 
       - name: CLI & Mapper unit tests
         run: |
