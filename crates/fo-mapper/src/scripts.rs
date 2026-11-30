@@ -17,6 +17,7 @@ pub struct MapScriptRef {
 struct OpenScript {
     file: String,
     program: Arc<Program>,
+    lint: Vec<fo_script::lint::LintIssue>,
     selected: Option<usize>,
     text: String,
 }
@@ -144,9 +145,11 @@ impl ScriptsState {
         {
             Ok(program) => {
                 self.error = None;
+                let lint = fo_script::lint::lint_program(&program);
                 self.open = Some(OpenScript {
                     file: file.to_string(),
                     program: Arc::new(program),
+                    lint,
                     selected: None,
                     text: String::new(),
                 });
@@ -291,6 +294,39 @@ impl ScriptsState {
         ));
         ui.separator();
         let mut changed = false;
+        if !o.lint.is_empty() {
+            let label = format!(
+                "⚠ {} {}",
+                o.lint.len(),
+                crate::i18n::t("problèmes")
+            );
+            egui::CollapsingHeader::new(
+                RichText::new(label).color(Color32::from_rgb(230, 140, 50)),
+            )
+            .id_salt("script_lint")
+            .show(ui, |ui| {
+                let mut jump_proc = None;
+                for issue in &o.lint {
+                    let color = match issue.severity {
+                        fo_script::lint::Severity::Error => Color32::from_rgb(220, 80, 80),
+                        fo_script::lint::Severity::Warning => Color32::from_rgb(230, 160, 60),
+                    };
+                    let resp = ui.label(RichText::new(&issue.message).small().color(color));
+                    if let Some(proc_name) = &issue.procedure
+                        && resp.clicked()
+                    {
+                        jump_proc = Some(proc_name.clone());
+                    }
+                }
+                if let Some(name) = jump_proc
+                    && let Some(idx) = o.program.procedure_by_name(&name)
+                {
+                    o.selected = Some(idx);
+                    changed = true;
+                }
+            });
+            ui.separator();
+        }
         let before = self.show_all;
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.show_all, false, crate::i18n::t("Isoler"))

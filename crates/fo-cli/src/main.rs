@@ -176,6 +176,16 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Membres du groupe (`data/party.txt`).
+    Party {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Fins du jeu (`data/endgame.txt`) et écrans de mort (`data/enddeath.txt`).
+    Endings {
+        #[arg(long)]
+        json: bool,
+    },
     /// Rend une élévation d'une carte en PNG.
     Render {
         map: String,
@@ -319,6 +329,8 @@ fn main() -> Result<()> {
         Command::FindPid { pid, limit, json } => tools::find_pid(&game, &pid, limit, json)?,
         Command::Quests { filter, json } => tools::quests(&game, filter.as_deref(), json)?,
         Command::Encounters { filter, json } => tools::encounters(&game, filter.as_deref(), json)?,
+        Command::Party { json } => tools::party(&game, json)?,
+        Command::Endings { json } => tools::endings(&game, json)?,
         Command::Info { map } => info(&game, &map)?,
         Command::Script {
             name,
@@ -733,6 +745,13 @@ mod tests {
             "[Encounter Table 0]\r\nlookup_name=Arroyo\r\nmaps=Desert 1\r\nenc_00=Chance:50%, Enc:(1-3) Geckos\r\n",
         )
         .unwrap();
+        std::fs::write(
+            data.join("data/party.txt"),
+            "[Party Member 0]\r\nparty_member_pid=16777217\r\nbest_weapon=melee\r\n",
+        )
+        .unwrap();
+        std::fs::write(data.join("data/endgame.txt"), "10, 1, 200, narr_a\r\n").unwrap();
+        std::fs::write(data.join("data/enddeath.txt"), "11, 2, 201, death_a\r\n").unwrap();
         let ssl_path = dir.join("check.ssl");
         std::fs::write(
             &ssl_path,
@@ -745,6 +764,8 @@ mod tests {
         tools::quests(&game, Some("JEK"), true).unwrap();
         tools::encounters(&game, None, false).unwrap();
         tools::encounters(&game, Some("Gecko"), true).unwrap();
+        tools::party(&game, true).unwrap();
+        tools::endings(&game, true).unwrap();
         tools::lint_script(None, ssl_path.to_str().unwrap(), &[], true).unwrap();
 
         let _ = std::fs::remove_dir_all(&dir);

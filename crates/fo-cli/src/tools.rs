@@ -1056,3 +1056,83 @@ pub fn encounters(game: &Arc<GameData>, filter: Option<&str>, as_json: bool) -> 
         println!("{} table(s)", tables.map_or(0, Vec::len));
     })
 }
+
+/// Membres potentiels du groupe (`data/party.txt`).
+pub fn party(game: &Arc<GameData>, as_json: bool) -> Result<()> {
+    let text = game
+        .read_data_text("data/party.txt")
+        .context("data/party.txt introuvable")?;
+    let doc = fo_core::ini_doc::IniDoc::parse(&text);
+    let mut members = Vec::new();
+    for sec in &doc.sections {
+        let pid_str = sec.get("party_member_pid").unwrap_or_default();
+        let pid = pid_str.trim().parse::<u32>().ok();
+        let name = pid
+            .and_then(|p| game.proto_entry(p))
+            .map(|e| if e.name.is_empty() { e.file } else { e.name })
+            .unwrap_or_default();
+        members.push(json!({
+            "section": sec.name,
+            "pid": pid.map(|p| format!("{p:08X}")),
+            "nom": name,
+            "arme_préférée": sec.get("best_weapon").unwrap_or_default(),
+            "zone_attaque": sec.get("area_attack_mode").unwrap_or_default(),
+            "niveau_tous_les": sec.get("level_up_every").unwrap_or_default(),
+        }));
+    }
+    print(&json!({ "groupe": members }), as_json, || {
+        for m in &members {
+            println!(
+                "{:<28} {:<10} {}",
+                m["section"].as_str().unwrap_or(""),
+                m["pid"].as_str().unwrap_or("-"),
+                m["nom"].as_str().unwrap_or("")
+            );
+        }
+        println!("{} membre(s)", members.len());
+    })
+}
+
+/// Fins du jeu (`data/endgame.txt`) et écrans de mort (`data/enddeath.txt`).
+pub fn endings(game: &Arc<GameData>, as_json: bool) -> Result<()> {
+    let parse_lines = |path: &str| -> Vec<Value> {
+        let Some(text) = game.read_data_text(path) else {
+            return Vec::new();
+        };
+        text.lines()
+            .filter_map(|line| {
+                let clean = line.split(['#', ';']).next().unwrap_or("").trim();
+                if clean.is_empty() {
+                    return None;
+                }
+                let cols: Vec<&str> = clean.split(',').map(str::trim).collect();
+                Some(json!({
+                    "gvar": cols.first().copied().unwrap_or(""),
+                    "valeur": cols.get(1).copied().unwrap_or(""),
+                    "image": cols.get(2).copied().unwrap_or(""),
+                    "narration": cols.get(3).copied().unwrap_or(""),
+                    "brut": clean,
+                }))
+            })
+            .collect()
+    };
+    let endgame = parse_lines("data/endgame.txt");
+    let enddeath = parse_lines("data/enddeath.txt");
+    let v = json!({
+        "fins": endgame,
+        "morts": enddeath,
+    });
+    print(&v, as_json, || {
+        println!(
+            "{} fin(s) (endgame.txt), {} écran(s) de mort (enddeath.txt)",
+            endgame.len(),
+            enddeath.len()
+        );
+        for e in endgame.iter().take(25) {
+            println!("  fin  : {}", e["brut"].as_str().unwrap_or(""));
+        }
+        for e in enddeath.iter().take(15) {
+            println!("  mort : {}", e["brut"].as_str().unwrap_or(""));
+        }
+    })
+}
