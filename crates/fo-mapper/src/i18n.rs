@@ -1445,6 +1445,7 @@ const EN: &[(&str, &str)] = &[
     ("Pinceau", "Brush"),
     ("Rectangle", "Rectangle"),
     ("Image → FRM…", "Image → FRM…"),
+    ("Prototypes (.pro)…", "Prototypes (.pro)…"),
 ];
 
 type Table = HashMap<&'static str, &'static str>;

@@ -814,6 +814,36 @@ mod tests {
         tools::endings(&game, true).unwrap();
         tools::lint_script(None, ssl_path.to_str().unwrap(), &[], true).unwrap();
 
+        // Test proto-edit sur un prototype scenery synthétique.
+        std::fs::create_dir_all(data.join("proto/scenery")).unwrap();
+        std::fs::write(data.join("proto/scenery/scenery.lst"), b"00000001.pro\r\n").unwrap();
+        let mut raw_pro = vec![0u8; 40];
+        raw_pro[0..4].copy_from_slice(&0x0200_0001u32.to_be_bytes());
+        std::fs::write(data.join("proto/scenery/00000001.pro"), &raw_pro).unwrap();
+        game.forget_lists();
+        tools::proto_edit(
+            &game,
+            "0x02000001",
+            &fo_core::formats::ProtoPatch {
+                light_distance: Some(6),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(game.proto_info(0x0200_0001).unwrap().light_distance, 6);
+        assert!(data.join("proto/scenery/00000001.pro.bak").is_file());
+
+        // Test save sur un SAVE.DAT synthétique.
+        let slot = dir.join("SLOT01");
+        std::fs::create_dir_all(&slot).unwrap();
+        let mut save_bytes = vec![0u8; fo_core::save::SAVE_HEADER_SIZE];
+        save_bytes[..fo_core::save::SAVE_SIGNATURE.len()]
+            .copy_from_slice(fo_core::save::SAVE_SIGNATURE);
+        save_bytes[29..35].copy_from_slice(b"Chosen");
+        save_bytes[115..127].copy_from_slice(b"arvillag.map");
+        std::fs::write(slot.join("SAVE.DAT"), &save_bytes).unwrap();
+        tools::inspect_save(&slot, true).unwrap();
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

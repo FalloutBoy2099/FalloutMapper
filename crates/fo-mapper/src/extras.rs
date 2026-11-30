@@ -145,6 +145,9 @@ impl MapperApp {
                         action = Some(9);
                     }
                 });
+                if ui.button(t("Prototypes (.pro)…")).clicked() {
+                    action = Some(10);
+                }
             }
             ui.separator();
             if ui
@@ -168,6 +171,11 @@ impl MapperApp {
             Some(7) => self.reorder_selected(fo_core::map::DrawOrder::Forward),
             Some(8) => self.reorder_selected(fo_core::map::DrawOrder::Backward),
             Some(9) => self.reorder_selected(fo_core::map::DrawOrder::Back),
+            Some(10) => {
+                if let Some(pid) = primary.and_then(|r| self.object(r)).map(MapObject::pid) {
+                    self.open_proto_editor(pid);
+                }
+            }
             _ => {}
         }
     }

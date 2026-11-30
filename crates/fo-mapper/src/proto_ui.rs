@@ -52,6 +52,16 @@ const PROTO_FLAGS: [(&str, u32); 10] = [
 ];
 
 impl MapperApp {
+    pub(crate) fn open_proto_editor(&mut self, pid: u32) {
+        if let Some(ty) = ObjectType::from_index(pid >> 24)
+            && ty != ObjectType::Tile
+        {
+            self.proto_editor.family = ty;
+        }
+        self.proto_editor.open = true;
+        self.load_proto_into_editor(pid);
+    }
+
     fn load_proto_into_editor(&mut self, pid: u32) {
         let Some(g) = &self.game else { return };
         if let Some(info) = g.data.proto_info(pid) {

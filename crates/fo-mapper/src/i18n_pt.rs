@@ -1414,4 +1414,5 @@ pub(crate) const TABLE: &[(&str, &str)] = &[
     ("Pinceau", "Pincel"),
     ("Rectangle", "Retângulo"),
     ("Image → FRM…", "Imagem → FRM…"),
+    ("Prototypes (.pro)…", "Protótipos (.pro)…"),
 ];

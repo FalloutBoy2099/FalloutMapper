@@ -105,15 +105,17 @@ Référence du compilateur : <https://github.com/sfall-team/sslc>.
 | `img2frm <entree.png> -o <sortie.frm>` | convertit un PNG en sprite `.frm` quantifié sur `color.pal` (tramage Floyd-Steinberg) |
 | `gvars [filtre]` | variables globales du jeu (`vault13.gam`) |
 | `protos <famille> [filtre]` | liste/exporte les prototypes `.pro` (`item`, `critter`, `scenery`, `wall`, `tile`, `misc`) |
+| `proto-edit <pid> [...]` | modifie chirurgicalement un `.pro` dans `data/proto/` (avec copie `.bak`) |
 | `find-pid <pid>` | recherche toutes les occurrences d'un PID dans toutes les cartes du jeu |
 | `strip-exit-grids <carte> -o <sortie.map>` | retire toutes les grilles de sortie d'une carte |
 | `quests [filtre]` | quêtes du jeu (`quests.txt` + `quests.msg`) |
 | `encounters [filtre]` | tables de rencontres aléatoires (`worldmap.txt`) |
 | `party` / `endings` | membres du groupe (`party.txt`), fins du jeu (`endgame.txt`) et écrans de mort (`enddeath.txt`) |
+| `save <slot\|SAVE.DAT>` | inspecte une sauvegarde Fallout 1/2 (personnage, date, carte, `.sav`) sans dossier de jeu |
 | `ssl <fichier.ssl> [-I dossier] [-p proc] [--gvar N]` | analyse statique d'une source SSL (ne demande pas le jeu) |
 | `ssl-xref <dossier> [--gvar N] [--mvar N]` | références croisées GVAR/MVAR sur tout un dossier de scripts SSL |
 | `lint-script <fichier.ssl\|nom.int>` | linter statique d'un script `.ssl` ou `.int` compilé (sans source) |
-| `mcp` | serveur MCP (JSON-RPC 2.0 sur stdin/stdout) exposant les outils d'analyse aux assistants IA |
+| `mcp` | serveur MCP (JSON-RPC 2.0 sur stdin/stdout) exposant 8 outils d'analyse aux assistants IA |
 
 ### Réglages de l'utilisateur
 
@@ -133,4 +135,4 @@ dans `fallout2.cfg`. Menu Affichage → « Animer la palette ». `fomap render -
 
 ## Pistes suivantes
 
-`for`/`switch` reconstruits ; éditeur de prototypes (`.pro`) ; son d'ambiance (`.acm`) ; inspection de sauvegardes (`.sav`) ; voir `TODO.md`.
+`for`/`switch` reconstruits dans le décompilateur ; son d'ambiance (`.acm`) ; vue côte à côte bidirectionnelle ; voir `TODO.md`.
