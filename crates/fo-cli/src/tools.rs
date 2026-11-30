@@ -150,10 +150,51 @@ pub fn analyze(game: &Arc<GameData>, name: &str, as_json: bool) -> Result<()> {
     })
 }
 
-/// Graphe des liens entre cartes (une arête par destination distincte) : texte, JSON ou DOT.
+/// Extrait les destinations de `load_map(...)` (opcode `0x80E4`) dans un script compilé `.int`.
+fn script_load_map_targets(prog: &fo_script::Program, by_number: &HashMap<i32, String>) -> Vec<String> {
+    const O_LOAD_MAP: u16 = 0x80E4;
+    let mut out = Vec::new();
+    for body in &prog.bodies {
+        for (i, ins) in body.iter().enumerate() {
+            if ins.code != O_LOAD_MAP {
+                continue;
+            }
+            // Les 2 arguments sont empilés juste avant `load_map` : le premier est le nom ou le numéro de la carte.
+            let window_start = i.saturating_sub(3);
+            let mut target = None;
+            for prev in &body[window_start..i] {
+                if prev.code == fo_script::opcode::O_STRINGOP {
+                    if let Some(s) = prog.string_arg(prev.arg) {
+                        let clean = s.trim().to_ascii_lowercase();
+                        let stem = clean.strip_suffix(".map").unwrap_or(&clean);
+                        if !stem.is_empty() {
+                            target = Some(stem.to_string());
+                            break;
+                        }
+                    }
+                } else if prev.code == fo_script::opcode::O_INTOP && target.is_none() {
+                    let n = prev.arg as i32;
+                    if let Some(name) = by_number.get(&n) {
+                        target = Some(name.clone());
+                    }
+                }
+            }
+            if let Some(t) = target
+                && !out.contains(&t)
+            {
+                out.push(t);
+            }
+        }
+    }
+    out
+}
+
+/// Graphe des liens entre cartes (sorties et appels `load_map` des scripts) : texte, JSON ou DOT.
 pub fn graph(game: &Arc<GameData>, dot: bool, as_json: bool) -> Result<()> {
     let by_number = numbers(game);
     let mut edges: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut script_edges: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut script_cache: HashMap<usize, Vec<String>> = HashMap::new();
     for entry in game.list_maps() {
         let Ok(map) = load(game, &entry.file) else {
             continue;
@@ -174,8 +215,38 @@ pub fn graph(game: &Arc<GameData>, dot: bool, as_json: bool) -> Result<()> {
                 }
             }
         }
+        let mut via_script: Vec<String> = Vec::new();
+        for list in &map.scripts {
+            for s in list.iter() {
+                let idx = s.list_index();
+                if idx < 0 {
+                    continue;
+                }
+                let targets = script_cache.entry(idx as usize).or_insert_with(|| {
+                    let Some(file) = game.script_file(idx as usize) else {
+                        return Vec::new();
+                    };
+                    let Ok(bytes) = game.read(&format!("scripts/{file}")) else {
+                        return Vec::new();
+                    };
+                    let Ok(prog) = fo_script::Program::parse(&bytes) else {
+                        return Vec::new();
+                    };
+                    script_load_map_targets(&prog, &by_number)
+                });
+                for t in targets {
+                    if t != &entry.file && !via_script.contains(t) {
+                        via_script.push(t.clone());
+                    }
+                }
+            }
+        }
         to.sort();
-        edges.insert(entry.file, to);
+        via_script.sort();
+        edges.insert(entry.file.clone(), to);
+        if !via_script.is_empty() {
+            script_edges.insert(entry.file, via_script);
+        }
     }
     if dot {
         println!("digraph cartes {{");
@@ -184,18 +255,35 @@ pub fn graph(game: &Arc<GameData>, dot: bool, as_json: bool) -> Result<()> {
                 println!("  \"{from}\" -> \"{t}\";");
             }
         }
+        for (from, tos) in &script_edges {
+            for t in tos {
+                println!("  \"{from}\" -> \"{t}\" [style=dashed, label=\"script\"];");
+            }
+        }
         println!("}}");
         return Ok(());
     }
-    let v = json!(edges);
+    let v = if script_edges.is_empty() {
+        json!(edges)
+    } else {
+        json!({"sorties": edges, "scripts": script_edges})
+    };
     print(&v, as_json, || {
         for (from, tos) in &edges {
+            let mut parts: Vec<String> = tos.clone();
+            if let Some(sc) = script_edges.get(from) {
+                for t in sc {
+                    if !parts.contains(t) {
+                        parts.push(format!("{t} (script)"));
+                    }
+                }
+            }
             println!(
                 "{from:<12} → {}",
-                if tos.is_empty() {
+                if parts.is_empty() {
                     "—".to_string()
                 } else {
-                    tos.join(", ")
+                    parts.join(", ")
                 }
             );
         }
@@ -602,4 +690,85 @@ pub fn strip_exit_grids(
         output.display()
     );
     Ok(())
+}
+
+/// Analyse une chaîne PID (hexadécimal `0x02000001`, `02000001` ou décimal).
+pub fn parse_pid(raw: &str) -> Result<u32> {
+    let s = raw.trim();
+    if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+        u32::from_str_radix(hex, 16).with_context(|| format!("PID hexadécimal invalide : {raw}"))
+    } else if s.len() == 8 && s.bytes().all(|b| b.is_ascii_hexdigit()) {
+        u32::from_str_radix(s, 16).with_context(|| format!("PID hexadécimal invalide : {raw}"))
+    } else {
+        s.parse::<u32>()
+            .or_else(|_| u32::from_str_radix(s, 16))
+            .with_context(|| format!("PID invalide : {raw}"))
+    }
+}
+
+/// Recherche toutes les occurrences d'un PID dans toutes les cartes de l'installation.
+pub fn find_pid_data(game: &Arc<GameData>, pid: u32, limit: usize) -> Value {
+    let proto_name = game
+        .proto_entry(pid)
+        .map(|p| if p.name.is_empty() { p.file } else { p.name })
+        .unwrap_or_default();
+    let mut total = 0usize;
+    let mut maps_with_hits = 0usize;
+    let mut hits: Vec<Value> = Vec::new();
+    for entry in game.list_maps() {
+        let Ok(map) = load(game, &entry.file) else {
+            continue;
+        };
+        let mut in_map = 0usize;
+        for (e, list) in map.objects.iter().enumerate() {
+            for o in list {
+                if o.pid() == pid {
+                    total += 1;
+                    in_map += 1;
+                    if hits.len() < limit {
+                        hits.push(json!({
+                            "carte": entry.file,
+                            "élévation": e,
+                            "hex": o.tile(),
+                            "orientation": o.orientation(),
+                            "drapeaux": format!("{:08X}", o.flags()),
+                        }));
+                    }
+                }
+            }
+        }
+        if in_map > 0 {
+            maps_with_hits += 1;
+        }
+    }
+    json!({
+        "pid": format!("{pid:08X}"),
+        "nom": proto_name,
+        "total": total,
+        "cartes": maps_with_hits,
+        "occurrences": hits,
+    })
+}
+
+pub fn find_pid(game: &Arc<GameData>, raw_pid: &str, limit: usize, as_json: bool) -> Result<()> {
+    let pid = parse_pid(raw_pid)?;
+    let v = find_pid_data(game, pid, limit);
+    print(&v, as_json, || {
+        println!(
+            "PID {} ({}) : {} occurrence(s) dans {} carte(s)",
+            v["pid"].as_str().unwrap_or(""),
+            v["nom"].as_str().unwrap_or(""),
+            v["total"],
+            v["cartes"]
+        );
+        for h in v["occurrences"].as_array().into_iter().flatten() {
+            println!(
+                "  {:<12} élév. {}  hex {:<5}  orient. {}",
+                h["carte"].as_str().unwrap_or(""),
+                h["élévation"],
+                h["hex"],
+                h["orientation"]
+            );
+        }
+    })
 }

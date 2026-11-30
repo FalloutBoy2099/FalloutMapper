@@ -8,6 +8,7 @@ use std::io::BufWriter;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+mod mcp;
 mod tools;
 
 #[derive(Parser)]
@@ -129,6 +130,16 @@ enum Command {
         #[arg(short, long)]
         output: PathBuf,
     },
+    /// Recherche toutes les occurrences d'un PID (hex ou décimal) dans toutes les cartes du jeu.
+    FindPid {
+        pid: String,
+        #[arg(short, long, default_value_t = 50)]
+        limit: usize,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Lance un serveur MCP (JSON-RPC 2.0 sur stdin/stdout) exposant les outils d'analyse aux assistants IA.
+    Mcp,
     /// Rend une élévation d'une carte en PNG.
     Render {
         map: String,
@@ -176,6 +187,15 @@ fn main() -> Result<()> {
     {
         return tools::ssl_xref(dir, include, *gvar, *mvar, *json);
     }
+    if let Command::Mcp = &cli.command {
+        let game = match &cli.game {
+            Some(dir) => Some(Arc::new(
+                GameData::open(dir).with_context(|| format!("ouverture de {}", dir.display()))?,
+            )),
+            None => None,
+        };
+        return mcp::serve(game);
+    }
     let dir = cli
         .game
         .context("indiquez l'installation du jeu avec --game ou FO2_GAME_DIR")?;
@@ -193,7 +213,7 @@ fn main() -> Result<()> {
                 );
             }
         }
-        Command::Ssl { .. } | Command::SslXref { .. } => {
+        Command::Ssl { .. } | Command::SslXref { .. } | Command::Mcp => {
             unreachable!("traité avant l'ouverture du jeu")
         }
         Command::Analyze { map, json } => tools::analyze(&game, &map, json)?,
@@ -219,6 +239,7 @@ fn main() -> Result<()> {
             tools::protos(&game, &kind, filter.as_deref(), json)?
         }
         Command::StripExitGrids { map, output } => tools::strip_exit_grids(&game, &map, &output)?,
+        Command::FindPid { pid, limit, json } => tools::find_pid(&game, &pid, limit, json)?,
         Command::Info { map } => info(&game, &map)?,
         Command::Script {
             name,
@@ -564,6 +585,7 @@ mod tests {
         let out_map = dir.join("stripped.map");
         tools::strip_exit_grids(&game, "testmap", &out_map).unwrap();
         assert!(out_map.is_file());
+        tools::find_pid(&game, "0x02000001", 10, true).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 
