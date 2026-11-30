@@ -56,6 +56,11 @@ pub(crate) enum Node {
         step: String,
         body: Vec<Node>,
     },
+    Switch {
+        expr: String,
+        cases: Vec<(String, Vec<Node>)>,
+        default: Vec<Node>,
+    },
     DoWhile {
         cond: String,
         body: Vec<Node>,
@@ -92,7 +97,106 @@ pub(crate) fn structure(lines: &[Line]) -> Vec<Node> {
     collect_targets(&nodes, &mut used);
     drop_unused_labels(&mut nodes, &used);
     promote_for_loops(&mut nodes);
+    promote_switches(&mut nodes);
     nodes
+}
+
+/// Reconnaît une comparaison d'égalité simple `expr == constante` (ou `constante == expr`).
+fn eq_case(cond: &str) -> Option<(String, String)> {
+    let s = strip_parens(cond.trim());
+    let (lhs, rhs) = s.split_once("==")?;
+    let (lhs, rhs) = (lhs.trim(), rhs.trim());
+    // Rejette les expressions composées contenant && ou || au niveau racine.
+    if lhs.contains("&&") || lhs.contains("||") || rhs.contains("&&") || rhs.contains("||") {
+        return None;
+    }
+    let is_lit = |v: &str| {
+        v.parse::<i64>().is_ok()
+            || (v.starts_with('"') && v.ends_with('"') && v.len() >= 2)
+            || v.starts_with("0x")
+    };
+    if is_lit(rhs) && !lhs.is_empty() {
+        Some((lhs.to_string(), rhs.to_string()))
+    } else if is_lit(lhs) && !rhs.is_empty() {
+        Some((rhs.to_string(), lhs.to_string()))
+    } else {
+        None
+    }
+}
+
+/// Transforme une chaîne `if (x == c1) ... else if (x == c2) ... else if (x == c3) ...` (au moins 3 cas) en `switch`.
+fn promote_switches(nodes: &mut [Node]) {
+    for n in nodes.iter_mut() {
+        match n {
+            Node::If { then, els, .. } => {
+                promote_switches(then);
+                promote_switches(els);
+            }
+            Node::While { body, .. }
+            | Node::DoWhile { body, .. }
+            | Node::For { body, .. } => promote_switches(body),
+            Node::Switch { cases, default, .. } => {
+                for (_, b) in cases {
+                    promote_switches(b);
+                }
+                promote_switches(default);
+            }
+            _ => {}
+        }
+        if let Node::If { cond, .. } = n
+            && let Some((expr, _)) = eq_case(cond)
+        {
+            // Compte les branches consécutives sur la même expression.
+            let mut count = 0usize;
+            let mut cur: &Node = n;
+            while let Node::If { cond: c, els, .. } = cur {
+                if eq_case(c).is_some_and(|(e, _)| e == expr) {
+                    count += 1;
+                    if els.len() == 1 && matches!(els[0], Node::If { .. }) {
+                        cur = &els[0];
+                    } else {
+                        break;
+                    }
+                } else {
+                    break;
+                }
+            }
+            if count >= 3 {
+                let owned = std::mem::replace(n, Node::Label(0));
+                let mut cases = Vec::with_capacity(count);
+                let mut default = Vec::new();
+                let mut cur_node = Some(owned);
+                while let Some(Node::If {
+                    cond: c,
+                    then,
+                    mut els,
+                }) = cur_node.take()
+                {
+                    if let Some((e, val)) = eq_case(&c)
+                        && e == expr
+                    {
+                        cases.push((val, then));
+                        if els.len() == 1 && matches!(els[0], Node::If { .. }) {
+                            cur_node = Some(els.remove(0));
+                        } else {
+                            default = els;
+                        }
+                    } else {
+                        default = vec![Node::If {
+                            cond: c,
+                            then,
+                            els,
+                        }];
+                    }
+                }
+                *n = Node::Switch {
+                    expr,
+                    cases,
+                    default,
+                };
+            }
+        }
+    }
 }
 
 /// Extrait le nom de la variable assignée dans une instruction simple (`x := ...;` ou `x = ...;`).
@@ -383,6 +487,12 @@ fn collect_targets(nodes: &[Node], used: &mut HashSet<u32>) {
             Node::While { body, .. } | Node::DoWhile { body, .. } | Node::For { body, .. } => {
                 collect_targets(body, used)
             }
+            Node::Switch { cases, default, .. } => {
+                for (_, b) in cases {
+                    collect_targets(b, used);
+                }
+                collect_targets(default, used);
+            }
             _ => {}
         }
     }
@@ -398,6 +508,12 @@ fn drop_unused_labels(nodes: &mut Vec<Node>, used: &HashSet<u32>) {
             }
             Node::While { body, .. } | Node::DoWhile { body, .. } | Node::For { body, .. } => {
                 drop_unused_labels(body, used)
+            }
+            Node::Switch { cases, default, .. } => {
+                for (_, b) in cases {
+                    drop_unused_labels(b, used);
+                }
+                drop_unused_labels(default, used);
             }
             _ => {}
         }
@@ -436,6 +552,23 @@ pub(crate) fn render(nodes: &[Node], depth: usize, out: &mut String) {
             } => {
                 let _ = writeln!(out, "{pad}for ({init}; {cond}; {step}) {{");
                 render(body, depth + 1, out);
+                let _ = writeln!(out, "{pad}}}");
+            }
+            Node::Switch {
+                expr,
+                cases,
+                default,
+            } => {
+                let _ = writeln!(out, "{pad}switch ({expr}) {{");
+                let cpad = "    ".repeat(depth + 1);
+                for (val, body) in cases {
+                    let _ = writeln!(out, "{cpad}case {val}:");
+                    render(body, depth + 2, out);
+                }
+                if !default.is_empty() {
+                    let _ = writeln!(out, "{cpad}default:");
+                    render(default, depth + 2, out);
+                }
                 let _ = writeln!(out, "{pad}}}");
             }
             Node::DoWhile { cond, body } => {
@@ -597,5 +730,31 @@ mod tests {
         );
         assert!(t.contains("work(LVar0);"), "{t}");
         assert!(!t.contains("while"), "{t}");
+    }
+
+    #[test]
+    fn switch_from_equality_else_if_chain() {
+        let lines = vec![
+            Line::Cond(1, "(x == 1)".into(), 10),
+            s(2, "a();"),
+            Line::Goto(3, 90),
+            Line::Label(10),
+            Line::Cond(10, "(x == 2)".into(), 20),
+            s(11, "b();"),
+            Line::Goto(12, 90),
+            Line::Label(20),
+            Line::Cond(20, "(x == 3)".into(), 30),
+            s(21, "c();"),
+            Line::Goto(22, 90),
+            Line::Label(30),
+            s(30, "other();"),
+            Line::Label(90),
+        ];
+        let t = text(&lines);
+        assert!(t.contains("switch (x) {"), "{t}");
+        assert!(t.contains("case 1:"), "{t}");
+        assert!(t.contains("case 2:"), "{t}");
+        assert!(t.contains("case 3:"), "{t}");
+        assert!(t.contains("default:"), "{t}");
     }
 }

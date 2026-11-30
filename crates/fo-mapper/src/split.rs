@@ -174,6 +174,17 @@ impl MapperApp {
             egui::FontId::proportional(13.0),
             Color32::from_gray(210),
         );
+        let swap_rect = Rect::from_min_size(
+            Pos2::new(view.right() - 34.0, view.top() + 6.0),
+            Vec2::new(26.0, 22.0),
+        );
+        let swap_resp = ui.put(
+            swap_rect,
+            egui::Button::new("⇄").small(),
+        );
+        let do_swap = swap_resp
+            .on_hover_text(t("Échanger les deux cartes (éditer celle de droite)"))
+            .clicked();
 
         // Fin du glisser : si le pointeur est au-dessus de la carte active, on y copie la sélection.
         if resp.drag_stopped() && self.cross_drag {
@@ -197,6 +208,11 @@ impl MapperApp {
             );
         }
         self.docs[j].camera = camera;
+        if do_swap {
+            let old_active = self.active_tab;
+            self.switch_tab(j);
+            self.set_split(Some(old_active));
+        }
     }
 
     /// Copie la sélection de l'onglet `j` sur la carte active, l'objet principal arrivant sur `target`.
