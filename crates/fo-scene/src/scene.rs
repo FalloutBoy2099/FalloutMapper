@@ -309,11 +309,14 @@ fn build_objects(map: &Map, elevation: usize, art: &ArtLibrary) -> ObjectBuild {
                 let is_world = dest.is_some_and(|d| {
                     fo_core::map::exit::exit_family(d.map) == fo_core::map::exit::ExitFamily::World
                 });
-                let label = dest.map_or("Sortie".to_string(), |d| match d.map {
-                    -2 => "Sortie → carte du monde".to_string(),
-                    -1 => format!("Sortie → hex {} (même carte)", d.tile),
-                    n => format!("Sortie → carte {n}, hex {}", d.tile),
-                });
+                let label = dest.map_or_else(
+                    || "Sortie".to_string(),
+                    |d| match d.map {
+                        -2 => "Sortie → carte du monde".to_string(),
+                        -1 => format!("Sortie → hex {} (même carte)", d.tile),
+                        n => format!("Sortie → carte {n}, hex {}", d.tile),
+                    },
+                );
                 Marker {
                     kind: if is_world {
                         MarkerKind::WorldExitGrid

@@ -996,6 +996,23 @@ mod tests {
         std::fs::write(slot.join("SAVE.DAT"), &save_bytes).unwrap();
         tools::inspect_save(&slot, true).unwrap();
 
+        // Test acm (inspection + export WAV sur un fichier ACM synthétique).
+        let acm_path = dir.join("test.acm");
+        let wav_path = dir.join("test.wav");
+        let mut acm_bytes = Vec::new();
+        acm_bytes.extend_from_slice(&fo_core::acm::ACM_SIGNATURE);
+        acm_bytes.extend_from_slice(&8u32.to_le_bytes());
+        acm_bytes.extend_from_slice(&1u16.to_le_bytes());
+        acm_bytes.extend_from_slice(&22050u16.to_le_bytes());
+        acm_bytes.extend_from_slice(&(1u16 | (4u16 << 4)).to_le_bytes());
+        acm_bytes.extend_from_slice(&(1u32 | (100u32 << 4)).to_le_bytes());
+        std::fs::write(&acm_path, &acm_bytes).unwrap();
+        tools::acm(None, acm_path.to_str().unwrap(), Some(&wav_path), true).unwrap();
+        let wav = std::fs::read(&wav_path).unwrap();
+        assert_eq!(&wav[0..4], b"RIFF");
+        assert_eq!(&wav[8..12], b"WAVE");
+        assert_eq!(wav.len(), 44 + 8 * 2);
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

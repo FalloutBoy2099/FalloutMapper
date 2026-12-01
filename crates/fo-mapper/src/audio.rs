@@ -194,3 +194,30 @@ impl MapperApp {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn map_music_name_reads_matching_section() {
+        let id = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("fo_audio_test_{}_{id}", std::process::id()));
+        std::fs::create_dir_all(dir.join("data/data")).unwrap();
+        std::fs::write(
+            dir.join("data/data/maps.txt"),
+            "[Map 001]\r\nmap_name=arvillag\r\nmusic=07desert\r\n",
+        )
+        .unwrap();
+        let game = fo_core::GameData::open(&dir).unwrap();
+        assert_eq!(
+            map_music_name(&game, "arvillag").as_deref(),
+            Some("07desert")
+        );
+        assert_eq!(map_music_name(&game, "unknown"), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

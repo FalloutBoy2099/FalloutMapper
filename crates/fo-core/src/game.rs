@@ -518,7 +518,7 @@ impl GameData {
                 };
                 let id = 200 + 10 * n + k;
                 let place = text(&worldmap, id).unwrap_or_else(|| e.map.clone());
-                out.entry(def.file.clone()).or_insert(MapPlace {
+                out.entry(def.file.clone()).or_insert_with(|| MapPlace {
                     group: (id / 10) as u32,
                     group_name: group_name.clone(),
                     place,

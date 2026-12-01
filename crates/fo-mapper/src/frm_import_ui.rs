@@ -532,3 +532,27 @@ impl MapperApp {
         ))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_tile_prefix_blocks_path_traversal_and_empty() {
+        assert_eq!(MapperApp::sanitize_tile_prefix("../../evil/a"), "evila");
+        assert_eq!(MapperApp::sanitize_tile_prefix("   "), "tile");
+        assert_eq!(MapperApp::sanitize_tile_prefix("road_01-a"), "road_01-a");
+    }
+
+    #[test]
+    fn compose_tiles_preview_produces_isometric_mosaic_bounds() {
+        let pal = Palette::grayscale();
+        let rgba = vec![150u8; 8 * 8 * 4];
+        let tiles = Frm::tiles_from_rgba(8, 8, &rgba, &pal, 2, 3, 0.0, false).unwrap();
+        let (w, h, buf) = compose_tiles_preview(&tiles, 2, 3, &pal);
+        assert_eq!(w, (2 + 3) * 40);
+        assert_eq!(h, (2 + 3) * 18);
+        assert_eq!(buf.len(), w as usize * h as usize * 4);
+        assert!(buf.chunks_exact(4).any(|px| px[3] == 255));
+    }
+}
