@@ -95,24 +95,36 @@ impl MapperApp {
                     }
                 }
             }
+            let mut walk_cache: std::collections::HashMap<(String, usize), Vec<bool>> =
+                std::collections::HashMap::new();
             for link in &mut links {
                 if link.problem.is_some() {
                     continue;
                 }
-                if let Some(map) = link.target.as_ref().and_then(|file| loaded.get(file)) {
+                if let Some(target_file) = link.target.as_ref()
+                    && let Some(map) = loaded.get(target_file)
+                {
                     let e = link.dest.elevation as usize;
                     if !map.header.has_elevation(e) {
                         link.problem = Some("Élévation de destination absente".into());
-                    } else if fo_core::reach::walk_map(map, e, &data).blocked
-                        [link.dest.tile as usize]
-                    {
-                        link.problem = Some("Hexagone d'arrivée bloqué".into());
-                    } else if map.objects[e]
-                        .iter()
-                        .any(|o| o.tile() == link.dest.tile && o.exit_destination().is_some())
-                    {
-                        link.problem =
-                            Some("L'arrivée est sur une autre sortie : risque de boucle".into());
+                    } else {
+                        let blocked = walk_cache
+                            .entry((target_file.clone(), e))
+                            .or_insert_with(|| fo_core::reach::walk_map(map, e, &data).blocked);
+                        if blocked
+                            .get(link.dest.tile as usize)
+                            .copied()
+                            .unwrap_or(true)
+                        {
+                            link.problem = Some("Hexagone d'arrivée bloqué".into());
+                        } else if map.objects[e]
+                            .iter()
+                            .any(|o| o.tile() == link.dest.tile && o.exit_destination().is_some())
+                        {
+                            link.problem = Some(
+                                "L'arrivée est sur une autre sortie : risque de boucle".into(),
+                            );
+                        }
                     }
                 } else {
                     link.problem = Some("Carte de destination illisible".into());

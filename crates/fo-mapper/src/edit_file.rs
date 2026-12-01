@@ -47,12 +47,23 @@ impl MapperApp {
     /// Écrit une copie de la carte courante à l'emplacement choisi dans le dialogue « Enregistrer sous ».
     pub(crate) fn write_map_copy(&mut self, path: &std::path::Path) {
         let Some(cur) = &self.current else { return };
-        let Ok(bytes) = write_map(&cur.map) else {
-            return;
+        let bytes = match write_map(&cur.map) {
+            Ok(b) => b,
+            Err(e) => {
+                self.status = format!("{} : {e}", crate::i18n::t("Échec de l'enregistrement"));
+                return;
+            }
         };
-        self.status = match std::fs::write(path, bytes) {
+        let mut tmp_os = path.as_os_str().to_os_string();
+        tmp_os.push(".tmp");
+        let tmp = std::path::PathBuf::from(tmp_os);
+        let res = std::fs::write(&tmp, &bytes).and_then(|()| std::fs::rename(&tmp, path));
+        self.status = match res {
             Ok(()) => format!("{} {}", crate::i18n::t("Enregistrée sous"), path.display()),
-            Err(e) => format!("{} : {e}", crate::i18n::t("Échec")),
+            Err(e) => {
+                let _ = std::fs::remove_file(&tmp);
+                format!("{} : {e}", crate::i18n::t("Échec"))
+            }
         };
     }
 

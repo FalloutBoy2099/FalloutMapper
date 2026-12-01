@@ -493,14 +493,12 @@ impl MapperApp {
             });
         }
 
-        // Sauvegarder tiles.lst avec copie .bak si déjà présent dans master_patches.
-        let lst_path = tiles_dir.join("tiles.lst");
-        if lst_path.is_file() {
-            let _ = std::fs::copy(&lst_path, tiles_dir.join("tiles.lst.bak"));
-        }
+        // Sauvegarder tiles.lst atomiquement avec copie .bak unique via GameData::save_data_file.
         let mut lst_text = list.join("\r\n");
         lst_text.push_str("\r\n");
-        std::fs::write(&lst_path, lst_text.as_bytes()).map_err(|e| e.to_string())?;
+        g.data
+            .save_data_file("art/tiles/tiles.lst", lst_text.as_bytes())
+            .map_err(|e| e.to_string())?;
         g.data.forget_lists();
         self.edit.tile_names = None;
 
