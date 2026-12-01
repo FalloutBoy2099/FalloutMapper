@@ -1446,6 +1446,17 @@ const EN: &[(&str, &str)] = &[
     ("Rectangle", "Rectangle"),
     ("Image → FRM…", "Image → FRM…"),
     ("Prototypes (.pro)…", "Prototypes (.pro)…"),
+    ("cases", "tiles"),
+    ("Défilement", "Scroll"),
+    ("Passage (mur)", "Wall blocker"),
+    ("Échanger les deux cartes (éditer celle de droite)", "Swap both maps (edit the right one)"),
+    ("Filtrer par PID ou fichier…", "Filter by PID or file…"),
+    ("Grille de sortie (vers la carte du monde)", "Exit grid (to world map)"),
+    ("Mode collage : clic gauche pour coller, Échap ou clic droit pour quitter.", "Paste mode: left-click to stamp, Esc or right-click to exit."),
+    ("problèmes", "issues"),
+    ("Prototype de bloqueur introuvable.", "Blocker prototype not found."),
+    ("Seulement les cartes du dossier data/maps/ (hors archives .dat)", "Only maps in data/maps/ (excluding .dat archives)"),
+    ("Outils d'édition", "Editing tools"),
 ];
 
 type Table = HashMap<&'static str, &'static str>;
