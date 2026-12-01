@@ -107,6 +107,7 @@ pub struct MapperApp {
     pub(crate) show_left: bool,
     pub(crate) show_right: bool,
     pub(crate) dock: crate::dock::DockLayout,
+    pub(crate) audio: crate::audio::AmbientAudio,
     pub(crate) layers: LayerSet,
     pub(crate) show_markers: bool,
     pub(crate) show_grid: bool,
@@ -249,6 +250,7 @@ impl MapperApp {
             dock: saved(KEY_DOCK)
                 .map(|s| crate::dock::DockLayout::from_json(&s))
                 .unwrap_or_default(),
+            audio: Default::default(),
             layers,
             show_markers: flag(3, true),
             show_grid: flag(4, false),
@@ -586,6 +588,7 @@ impl eframe::App for MapperApp {
         self.toolbar_window(&ctx);
         self.palette_window(&ctx);
         self.poll_loader();
+        self.sync_ambient_audio();
         self.poll_fusion_link();
         self.poll_tile_analysis(&ctx);
         self.escape_closes_window(&ctx);

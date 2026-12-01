@@ -115,6 +115,7 @@ Référence du compilateur : <https://github.com/sfall-team/sslc>.
 | `karma` | titres de karma (`editor.msg`) et réputations (`karmavar.txt`) |
 | `party` / `endings` | membres du groupe (`party.txt`), fins du jeu (`endgame.txt`) et écrans de mort (`enddeath.txt`) |
 | `save <slot\|SAVE.DAT>` | inspecte une sauvegarde Fallout 1/2 (personnage, date, carte, `.sav`) sans dossier de jeu |
+| `acm <fichier\|piste> [-o sortie.wav]` | inspecte un fichier audio Interplay `.acm` et le convertit en `.wav` PCM 16 bits |
 | `ssl <fichier.ssl> [-I dossier] [-p proc] [--gvar N]` | analyse statique d'une source SSL (ne demande pas le jeu) |
 | `ssl-xref <dossier> [--gvar N] [--mvar N]` | références croisées GVAR/MVAR sur tout un dossier de scripts SSL |
 | `lint-script <fichier.ssl\|nom.int>` | linter statique d'un script `.ssl` ou `.int` compilé (sans source) |

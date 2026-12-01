@@ -171,6 +171,7 @@ impl MapperApp {
                 self.preview_menu(ui);
                 ui.separator();
                 ui.checkbox(&mut self.anim_on, crate::i18n::t("Animer la palette (eau, feu, écrans…)"));
+                ui.checkbox(&mut self.audio.enabled, "Son d'ambiance (.acm)");
                 ui.separator();
                 ui.checkbox(&mut self.show_scripted, crate::i18n::t("Surligner les objets avec un script"));
                 if ui.button(crate::i18n::t("Légende des repères…")).clicked() {

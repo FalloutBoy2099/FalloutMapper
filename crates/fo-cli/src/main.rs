@@ -224,6 +224,16 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Inspecte un fichier audio Interplay `.acm` (sur disque ou dans le jeu) et l'exporte en `.wav`.
+    Acm {
+        /// Chemin d'un fichier `.acm` sur disque, ou nom de piste dans le jeu (ex: `01hub`).
+        target: String,
+        /// Fichier `.wav` de sortie (optionnel).
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
     /// Modifie chirurgicalement un prototype `.pro` dans `data/proto/` (avec copie `.bak`).
     ProtoEdit {
         /// PID hexadécimal (ex: 02000001) ou décimal.
@@ -364,6 +374,20 @@ fn main() -> Result<()> {
     if let Command::Save { path, json } = &cli.command {
         return tools::inspect_save(path, *json);
     }
+    if let Command::Acm {
+        target,
+        output,
+        json,
+    } = &cli.command
+    {
+        let game = match &cli.game {
+            Some(dir) => Some(Arc::new(
+                GameData::open(dir).with_context(|| format!("ouverture de {}", dir.display()))?,
+            )),
+            None => None,
+        };
+        return tools::acm(game.as_ref(), target, output.as_deref(), *json);
+    }
     let dir = cli
         .game
         .context("indiquez l'installation du jeu avec --game ou FO2_GAME_DIR")?;
@@ -387,7 +411,8 @@ fn main() -> Result<()> {
         | Command::Img2Frm { .. }
         | Command::Img2Tiles { .. }
         | Command::LintScript { .. }
-        | Command::Save { .. } => {
+        | Command::Save { .. }
+        | Command::Acm { .. } => {
             unreachable!("traité avant l'ouverture du jeu")
         }
         Command::Analyze { map, json } => tools::analyze(&game, &map, json)?,

@@ -1452,3 +1452,64 @@ pub fn proto_edit(
     println!("Prototype {pid:08X} enregistré → {}", target.display());
     Ok(())
 }
+
+/// Inspecte un fichier audio Interplay `.acm` (sur disque ou dans le jeu) et l'exporte éventuellement en `.wav`.
+pub fn acm(
+    game: Option<&Arc<GameData>>,
+    target: &str,
+    output: Option<&std::path::Path>,
+    as_json: bool,
+) -> Result<()> {
+    let path = std::path::Path::new(target);
+    let bytes = if path.is_file() {
+        std::fs::read(path).with_context(|| format!("lecture de {}", path.display()))?
+    } else if let Some(g) = game {
+        let stem = target.trim_end_matches(".acm").trim_end_matches(".ACM");
+        let candidates = [
+            target.to_string(),
+            format!("sound/music/{stem}.acm"),
+            format!("sound/sfx/{stem}.acm"),
+        ];
+        candidates
+            .iter()
+            .find_map(|p| g.read(p).ok())
+            .with_context(|| format!("fichier ACM introuvable : {target}"))?
+    } else {
+        bail!("fichier ACM introuvable sur disque (et aucun --game fourni) : {target}");
+    };
+    let info = fo_core::acm::AcmInfo::parse(&bytes)?;
+    let mut wav_bytes_len = None;
+    if let Some(out) = output {
+        let decoded = fo_core::acm::AcmAudio::decode(&bytes)?;
+        let wav = decoded.to_wav_bytes();
+        if let Some(parent) = out.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(out, &wav).with_context(|| format!("écriture de {}", out.display()))?;
+        wav_bytes_len = Some(wav.len());
+    }
+    let v = json!({
+        "source": target,
+        "échantillons": info.total_samples,
+        "canaux": info.channels,
+        "fréquence_hz": info.sample_rate,
+        "niveaux": info.levels,
+        "sous_blocs": info.subblocks,
+        "durée_s": (info.duration_secs() * 100.0).round() / 100.0,
+        "wav_octets": wav_bytes_len,
+    });
+    print(&v, as_json, || {
+        println!(
+            "{target} : {} Hz, {} canal(aux), {} échantillons ({:.2} s)",
+            info.sample_rate,
+            info.channels,
+            info.total_samples,
+            info.duration_secs()
+        );
+        if let (Some(out), Some(len)) = (output, wav_bytes_len) {
+            println!("WAV écrit → {} ({len} octets)", out.display());
+        }
+    })
+}

@@ -7,8 +7,8 @@ use std::time::Duration;
 use crate::app::*;
 
 impl MapperApp {
-    /// Image courante d'un décor animé dans l'aperçu du jeu : le sprite de l'image voulue et la position où le dessiner.
-    /// Seuls les décors ordinaires tournent ; les portes, escaliers, murs et créatures gardent l'image de la carte.
+    /// Image courante d'un décor animé ou d'une créature au repos dans l'aperçu du jeu :
+    /// le sprite de l'image voulue et la position où le dessiner.
     pub(crate) fn object_frame(
         &mut self,
         item: &fo_scene::DrawItem,
@@ -16,12 +16,19 @@ impl MapperApp {
     ) -> Option<(Arc<fo_core::Sprite>, i32, i32)> {
         let r = item.object?;
         let o = self.object(r)?;
-        if o.object_type() != Some(fo_core::ObjectType::Scenery)
-            || o.subtype != fo_core::formats::scenery_kind::GENERIC
-        {
+        let ty = o.object_type();
+        let is_scenery = ty == Some(fo_core::ObjectType::Scenery)
+            && o.subtype == fo_core::formats::scenery_kind::GENERIC;
+        let is_critter = ty == Some(fo_core::ObjectType::Critter);
+        if !is_scenery && !is_critter {
             return None;
         }
         let (fid, orient) = (o.fid(), o.orientation().max(0) as u32);
+        let phase = if is_critter {
+            u64::from(o.words[fo_core::map::word::ID].unsigned_abs()).wrapping_mul(370)
+        } else {
+            0
+        };
         let art = self.game.as_ref()?.art.clone();
         let info = *self.frame_info.entry((fid, orient)).or_insert_with(|| {
             let (path, _) = art.object_sprite(fo_core::Fid(fid), orient, 0)?;
@@ -35,7 +42,7 @@ impl MapperApp {
             (frames > 1).then_some((frames, frm.fps))
         });
         let (frames, fps) = info?;
-        let frame = (ms * u64::from(fps.max(1)) / 1000) as usize % frames;
+        let frame = (ms.wrapping_add(phase) * u64::from(fps.max(1)) / 1000) as usize % frames;
         let (_, sprite) = art.object_sprite(fo_core::Fid(fid), orient, frame)?;
         // Même point d'ancrage que l'image de la carte : on ne déplace que de la différence d'origine des deux sprites.
         let (x, y) = (

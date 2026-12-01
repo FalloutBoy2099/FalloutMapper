@@ -2,6 +2,7 @@
 //!
 //! Aucune dépendance graphique : cette bibliothèque sert aussi bien à l'interface qu'aux outils en ligne de commande.
 
+pub mod acm;
 pub mod art;
 pub mod build;
 pub mod buildings;

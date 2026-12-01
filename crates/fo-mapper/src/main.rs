@@ -2,6 +2,7 @@
 
 mod analysis_ui;
 mod app;
+mod audio;
 mod menu_ui;
 mod map_list_ui;
 mod inspector_ui;
