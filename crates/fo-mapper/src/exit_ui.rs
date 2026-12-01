@@ -613,12 +613,13 @@ impl MapperApp {
             if let Some(h) = self.hover_hex {
                 pts.push(to_screen(h));
             }
-            painter.add(egui::Shape::line(
-                pts.clone(),
-                Stroke::new(2.0, Color32::from_rgb(255, 210, 60)),
-            ));
+            let color = match self.edit.exit.kind {
+                DestKind::World | DestKind::Town => Color32::from_rgb(190, 115, 60),
+                DestKind::Map => Color32::from_rgb(255, 210, 60),
+            };
+            painter.add(egui::Shape::line(pts.clone(), Stroke::new(2.0, color)));
             for p in pts {
-                painter.circle_filled(p, 3.0, Color32::from_rgb(255, 210, 60));
+                painter.circle_filled(p, 3.0, color);
             }
         }
         if let Some(start) = self.edit.blocker_start

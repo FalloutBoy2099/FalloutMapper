@@ -475,6 +475,11 @@ impl MapperApp {
                 );
                 row(
                     ui,
+                    &circle(Color32::from_rgb(190, 115, 60), 6.0),
+                    t("Grille de sortie (vers la carte du monde)"),
+                );
+                row(
+                    ui,
                     &circle(Color32::from_rgb(90, 170, 255), 6.0),
                     t("Script spatial (déclenché au passage)"),
                 );

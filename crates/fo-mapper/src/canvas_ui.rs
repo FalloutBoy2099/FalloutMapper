@@ -297,6 +297,7 @@ impl MapperApp {
                 let (color, r) = match m.kind {
                     MarkerKind::PlayerStart => (Color32::from_rgb(80, 255, 120), 9.0),
                     MarkerKind::ExitGrid => (Color32::from_rgb(255, 210, 60), 6.0),
+                    MarkerKind::WorldExitGrid => (Color32::from_rgb(190, 115, 60), 6.0),
                     MarkerKind::SpatialScript => (Color32::from_rgb(90, 170, 255), 6.0),
                     MarkerKind::Hidden => (Color32::from_rgba_unmultiplied(200, 200, 200, 90), 3.0),
                 };
