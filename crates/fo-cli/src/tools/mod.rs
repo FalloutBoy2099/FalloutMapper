@@ -199,61 +199,82 @@ fn script_load_map_targets(prog: &fo_script::Program, by_number: &HashMap<i32, S
 
 /// Graphe des liens entre cartes (sorties et appels `load_map` des scripts) : texte, JSON ou DOT.
 pub fn graph(game: &Arc<GameData>, dot: bool, as_json: bool) -> Result<()> {
+    use rayon::prelude::*;
     let by_number = numbers(game);
-    let mut edges: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let mut script_edges: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let mut script_cache: HashMap<usize, Vec<String>> = HashMap::new();
-    for entry in game.list_maps() {
-        let Ok(map) = load(game, &entry.file) else {
-            continue;
-        };
-        let mut to: Vec<String> = Vec::new();
-        for o in map.objects.iter().flatten() {
-            if let Some(d) = o.exit_destination() {
-                let dest = match d.map {
-                    -2 => "carte du monde".to_string(),
-                    -1 => continue,
-                    n => by_number
-                        .get(&n)
-                        .cloned()
-                        .unwrap_or_else(|| format!("#{n}")),
-                };
-                if !to.contains(&dest) {
-                    to.push(dest);
+    let maps = game.list_maps();
+
+    // Passe 1 : lecture et extraction des sorties + indices de scripts en parallèle.
+    let scanned: Vec<(String, Vec<String>, Vec<usize>)> = maps
+        .par_iter()
+        .filter_map(|entry| {
+            let map = load(game, &entry.file).ok()?;
+            let mut to: Vec<String> = Vec::new();
+            for o in map.objects.iter().flatten() {
+                if let Some(d) = o.exit_destination() {
+                    let dest = match d.map {
+                        -2 => "carte du monde".to_string(),
+                        -1 => continue,
+                        n => by_number
+                            .get(&n)
+                            .cloned()
+                            .unwrap_or_else(|| format!("#{n}")),
+                    };
+                    if !to.contains(&dest) {
+                        to.push(dest);
+                    }
                 }
             }
-        }
-        let mut via_script: Vec<String> = Vec::new();
-        for list in &map.scripts {
-            for s in list.iter() {
-                let idx = s.list_index();
-                if idx < 0 {
-                    continue;
+            to.sort();
+            let mut script_ids: Vec<usize> = Vec::new();
+            for list in &map.scripts {
+                for s in list.iter() {
+                    let idx = s.list_index();
+                    if idx >= 0 {
+                        script_ids.push(idx as usize);
+                    }
                 }
-                let targets = script_cache.entry(idx as usize).or_insert_with(|| {
-                    let Some(file) = game.script_file(idx as usize) else {
-                        return Vec::new();
-                    };
-                    let Ok(bytes) = game.read(&format!("scripts/{file}")) else {
-                        return Vec::new();
-                    };
-                    let Ok(prog) = fo_script::Program::parse(&bytes) else {
-                        return Vec::new();
-                    };
-                    script_load_map_targets(&prog, &by_number)
-                });
+            }
+            script_ids.sort_unstable();
+            script_ids.dedup();
+            Some((entry.file.clone(), to, script_ids))
+        })
+        .collect();
+
+    // Passe 2 : analyse en parallèle des scripts `.int` uniques référencés par les cartes.
+    let mut unique_scripts: Vec<usize> = scanned
+        .iter()
+        .flat_map(|(_, _, ids)| ids.iter().copied())
+        .collect();
+    unique_scripts.sort_unstable();
+    unique_scripts.dedup();
+    let script_targets: HashMap<usize, Vec<String>> = unique_scripts
+        .par_iter()
+        .filter_map(|&idx| {
+            let file = game.script_file(idx)?;
+            let bytes = game.read(&format!("scripts/{file}")).ok()?;
+            let prog = fo_script::Program::parse(&bytes).ok()?;
+            let targets = script_load_map_targets(&prog, &by_number);
+            (!targets.is_empty()).then_some((idx, targets))
+        })
+        .collect();
+
+    let mut edges: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut script_edges: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (file, to, ids) in scanned {
+        let mut via_script: Vec<String> = Vec::new();
+        for idx in ids {
+            if let Some(targets) = script_targets.get(&idx) {
                 for t in targets {
-                    if t != &entry.file && !via_script.contains(t) {
+                    if t != &file && !via_script.contains(t) {
                         via_script.push(t.clone());
                     }
                 }
             }
         }
-        to.sort();
         via_script.sort();
-        edges.insert(entry.file.clone(), to);
+        edges.insert(file.clone(), to);
         if !via_script.is_empty() {
-            script_edges.insert(entry.file, via_script);
+            script_edges.insert(file, via_script);
         }
     }
     if dot {
