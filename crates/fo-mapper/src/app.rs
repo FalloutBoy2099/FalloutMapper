@@ -280,7 +280,7 @@ impl MapperApp {
             edit: EditState::default(),
             confirm: None,
             file: FileUi::default(),
-            prefs: prefs.clone(),
+            prefs,
             prefs_open: false,
             hint: String::new(),
             hint_next: String::new(),

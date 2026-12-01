@@ -90,7 +90,7 @@ pub(super) fn add_decor(
         requests.push((back_spots.clone(), Some(Axis::Col)));
     }
     if opts.door_in_row_wall {
-        requests.push((back_spots.clone(), Some(Axis::Row)));
+        requests.push((back_spots, Some(Axis::Row)));
     }
     for (spots, only_axis) in requests {
         let before = plan.doors.len();

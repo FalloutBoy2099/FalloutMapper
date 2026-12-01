@@ -239,7 +239,7 @@ impl MapperApp {
             "" => format!("{} {}", t("bâtiment"), self.edit.stamp.patterns.len() + 1),
             n => n.to_string(),
         };
-        let mut pattern = Pattern::new(name.clone(), variant);
+        let mut pattern = Pattern::new(name, variant);
         pattern.tags = vec![t("bâtiment").to_string()];
         match self.add_pattern(pattern) {
             Ok(path) => self.status = format!("{} : {}", t("Motif enregistré"), path),

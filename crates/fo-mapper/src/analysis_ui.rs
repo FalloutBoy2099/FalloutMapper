@@ -169,7 +169,7 @@ impl MapperApp {
             ui.label(format!("{} : {}", t("Cases sélectionnées"), squares.len()));
             let can_generate = stats.is_some() && !squares.is_empty();
             if ui.add_enabled(can_generate, egui::Button::new(t("Remplir la sélection de façon plausible"))).on_hover_text(t("Pose des tuiles qui vont avec leurs voisines, d'après toutes les cartes analysées")).clicked()
-                && let Some(stats) = stats.clone()
+                && let Some(stats) = stats
             {
                 let e = self.elevation;
                 let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(7, |d| d.as_nanos() as u64);

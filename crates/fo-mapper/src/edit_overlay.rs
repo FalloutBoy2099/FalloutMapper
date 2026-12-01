@@ -34,7 +34,7 @@ impl MapperApp {
             );
             let pts: Vec<Pos2> = iso.corners().iter().map(|&p| to_screen(p)).collect();
             painter.add(egui::Shape::convex_polygon(
-                pts.clone(),
+                pts,
                 Color32::from_rgba_unmultiplied(120, 180, 255, 36),
                 Stroke::new(1.0, Color32::from_rgb(120, 180, 255)),
             ));

@@ -120,9 +120,14 @@ impl MapperApp {
             (true, "Personnaliser la barre d'outils…", None, Cmd::CustomizeToolbar),
         ];
         // Un outil par entrée : « Outil : Sols »…
-        let tools: Vec<(bool, String, Cmd)> = Tool::ALL.iter().map(|(tool, name)| (map, format!("{} {}", t("Outil :"), t(name)), Cmd::ToolTool(*tool))).collect();
         let mut out: Vec<Entry> = v.drain(..).filter(|(ok, ..)| *ok).map(|(_, label, shortcut, cmd)| Entry { label: t(label).to_string(), shortcut, cmd }).collect();
-        out.extend(tools.into_iter().filter(|(ok, ..)| *ok).map(|(_, label, cmd)| Entry { label, shortcut: None, cmd }));
+        if map {
+            out.extend(Tool::ALL.iter().map(|(tool, name)| Entry {
+                label: format!("{} {}", t("Outil :"), t(name)),
+                shortcut: None,
+                cmd: Cmd::ToolTool(*tool),
+            }));
+        }
         out
     }
 

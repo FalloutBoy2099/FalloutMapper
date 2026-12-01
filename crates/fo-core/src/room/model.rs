@@ -52,9 +52,10 @@ impl StyleModel {
 
     /// Renseigne la largeur du dessin de chaque pièce connue (`width(fid)`), pour repérer les murs qui laisseraient des trous.
     pub fn set_widths(&mut self, width: &dyn Fn(u32) -> Option<u32>) {
-        let fids: Vec<u32> = self.pids.keys().copied().collect();
-        self.widths = fids
-            .into_iter()
+        self.widths = self
+            .pids
+            .keys()
+            .copied()
             .filter_map(|f| width(f).map(|w| (f, w)))
             .collect();
     }

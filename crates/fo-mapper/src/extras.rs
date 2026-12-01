@@ -354,7 +354,7 @@ impl MapperApp {
         let before = placed.len();
         let mut created = Vec::new();
         let mut new_tiles = Vec::new();
-        let mut removed = indices.clone();
+        let mut removed = indices;
         removed.sort_unstable();
         self.mutate_as("Étirement", |m, _| {
             let mut changed = false;

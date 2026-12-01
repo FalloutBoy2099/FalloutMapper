@@ -506,7 +506,7 @@ impl MapperApp {
 
         // Créer le tampon JSON dans le dossier des motifs du mod.
         let pat = fo_core::pattern::Pattern {
-            name: prefix.to_string(),
+            name: prefix,
             version: fo_core::pattern::PATTERN_VERSION,
             variants: vec![fo_core::pattern::PatternVariant {
                 label: "défaut".to_string(),
