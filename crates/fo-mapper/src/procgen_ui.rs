@@ -6,15 +6,24 @@ use crate::app::MapperApp;
 use crate::i18n::t;
 use crate::ui_kit::FooterButton as B;
 use eframe::egui;
+use fo_core::cave::{CaveOptions, CaveReport, find_cave_maps, generate_cave};
 use fo_core::procgen::{Params, Side};
 use fo_core::tile_stats::families;
 use fo_core::village::{GenOptions, GenReport, PaletteItem, generate, learn_palette};
 use fo_core::{Map, read_map};
 use std::sync::Arc;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GenKind {
+    Village,
+    Cave,
+}
+
 pub(crate) struct GenState {
     pub open: bool,
+    pub kind: GenKind,
     pub params: Params,
+    pub cave: CaveOptions,
     pub name: String,
     pub ground: String,
     pub road: String,
@@ -27,13 +36,16 @@ pub(crate) struct GenState {
     /// Nom de la dernière carte générée : « Relancer » la remplace tant qu'elle est ouverte.
     last: Option<String>,
     pub report: Option<GenReport>,
+    pub cave_report: Option<CaveReport>,
 }
 
 impl Default for GenState {
     fn default() -> Self {
         Self {
             open: false,
+            kind: GenKind::Village,
             params: Params::default(),
+            cave: CaveOptions::default(),
             name: "genvill".into(),
             ground: String::new(),
             road: String::new(),
@@ -43,6 +55,7 @@ impl Default for GenState {
             palette: None,
             last: None,
             report: None,
+            cave_report: None,
         }
     }
 }
@@ -186,6 +199,10 @@ impl MapperApp {
 
     /// Construit la carte et l'installe dans l'onglet (nouveau, ou le même s'il s'agit d'une régénération).
     pub(crate) fn run_generator(&mut self) {
+        if self.procgen.kind == GenKind::Cave {
+            self.run_cave_generator();
+            return;
+        }
         self.refresh_room_models();
         let Some(model) = self.room_model() else {
             self.status =
@@ -299,6 +316,45 @@ impl MapperApp {
         self.procgen.report = Some(report);
     }
 
+    fn run_cave_generator(&mut self) {
+        let Some(g) = self.game.as_ref() else { return };
+        let name = self.procgen.name.clone();
+        self.procgen.cave.seed = self.procgen.params.seed;
+        match generate_cave(&name, &g.data, &self.procgen.cave) {
+            Ok((map, report)) => {
+                let replace = self.procgen.last.as_deref() == Some(name.as_str())
+                    && self.current.as_ref().is_some_and(|c| c.file == name);
+                if !replace {
+                    if self.current.is_some() {
+                        self.open_new_tab();
+                    }
+                    self.ensure_tab();
+                }
+                self.install_new_map(&name, map);
+                self.start_view = true;
+                self.procgen.last = Some(name);
+                self.status = format!(
+                    "Caverne générée (modèle {}) : {} tuiles, {} murs, {} décors (+{} semés), {} sortie(s){}",
+                    report.source_map,
+                    report.tiles_copied,
+                    report.walls,
+                    report.scenery,
+                    report.extra_props,
+                    report.exits,
+                    if report.unreachable > 0 {
+                        " — attention : sortie(s) inaccessible(s)"
+                    } else {
+                        ""
+                    }
+                );
+                self.procgen.cave_report = Some(report);
+            }
+            Err(e) => {
+                self.status = format!("Erreur génération de caverne : {e}");
+            }
+        }
+    }
+
     pub(crate) fn generator_window(&mut self, ctx: &egui::Context) {
         if !self.procgen.open {
             return;
@@ -323,6 +379,11 @@ impl MapperApp {
                     .collect()
             })
             .unwrap_or_default();
+        let caves: Vec<String> = self
+            .game
+            .as_ref()
+            .map(|g| find_cave_maps(&g.data))
+            .unwrap_or_default();
         let analysed = self.analysis.result.is_some();
         let mut open = true;
         let mut action = None;
@@ -330,6 +391,102 @@ impl MapperApp {
         egui::Window::new(t("Générer une carte")).open(&mut open).collapsible(false).resizable(false).order(egui::Order::Middle).anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ctx, |ui| {
           egui::ScrollArea::vertical().max_height(max_h).auto_shrink([true, true]).show(ui, |ui| {
             ui.set_width(430.0);
+            ui.horizontal(|ui| {
+                if ui.selectable_value(&mut self.procgen.kind, GenKind::Village, "Village extérieur").clicked()
+                    && self.procgen.name == "gencav"
+                {
+                    self.procgen.name = "genvill".into();
+                }
+                if ui.selectable_value(&mut self.procgen.kind, GenKind::Cave, "Caverne (grotte)").clicked()
+                    && self.procgen.name == "genvill"
+                {
+                    self.procgen.name = "gencav".into();
+                }
+            });
+            ui.separator();
+            if self.procgen.kind == GenKind::Cave {
+                egui::Grid::new("gen_cave_grid").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
+                    ui.label(t("Nom de la carte"));
+                    ui.add(egui::TextEdit::singleline(&mut self.procgen.name).desired_width(120.0).char_limit(8));
+                    ui.end_row();
+                    ui.label(t("Graine"));
+                    ui.horizontal(|ui| {
+                        ui.add(egui::DragValue::new(&mut self.procgen.params.seed));
+                        if ui.button(t("Relancer")).on_hover_text(t("Tire une autre graine et régénère la carte")).clicked() {
+                            self.procgen.params.seed = random_seed();
+                            action = Some(true);
+                        }
+                    });
+                    ui.end_row();
+                    ui.label("Caverne modèle");
+                    let selected_label = self
+                        .procgen
+                        .cave
+                        .source_map
+                        .as_deref()
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("Automatique (selon la graine)");
+                    egui::ComboBox::from_id_salt("gen_cave_src")
+                        .selected_text(selected_label)
+                        .width(220.0)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(
+                                &mut self.procgen.cave.source_map,
+                                None,
+                                "Automatique (selon la graine)",
+                            );
+                            for c in &caves {
+                                ui.selectable_value(
+                                    &mut self.procgen.cave.source_map,
+                                    Some(c.clone()),
+                                    c,
+                                );
+                            }
+                        });
+                    ui.end_row();
+                    ui.label("Obscurité");
+                    ui.add(egui::Slider::new(&mut self.procgen.cave.darkness, 0..=65_536));
+                    ui.end_row();
+                    ui.label("Décors rocheux (+)");
+                    ui.add(
+                        egui::Slider::new(&mut self.procgen.cave.extra_props, 0.0..=1.0)
+                            .custom_formatter(|v, _| format!("{:.0} %", v * 100.0)),
+                    );
+                    ui.end_row();
+                });
+                ui.checkbox(
+                    &mut self.procgen.cave.strip_critters_and_scripts,
+                    "Retirer créatures et scripts (caverne vierge)",
+                );
+                ui.checkbox(
+                    &mut self.procgen.cave.strip_items,
+                    "Retirer les objets au sol",
+                );
+                if caves.is_empty() && self.procgen.cave.source_map.is_none() {
+                    ui.colored_label(
+                        egui::Color32::from_rgb(255, 190, 80),
+                        "Aucune carte de caverne détectée dans ce dossier de jeu.",
+                    );
+                }
+                if let Some(r) = &self.procgen.cave_report {
+                    ui.separator();
+                    ui.weak(format!(
+                        "Modèle {} : {} tuiles, {} murs, {} décors (+{}), {} sortie(s)",
+                        r.source_map, r.tiles_copied, r.walls, r.scenery, r.extra_props, r.exits
+                    ));
+                }
+                let valid = crate::file_ui::valid_map_name(&self.procgen.name);
+                if !valid {
+                    ui.colored_label(egui::Color32::LIGHT_RED, t("Nom de fichier : 1 à 8 caractères a-z, 0-9 ou _."));
+                }
+                let ready = valid && (!caves.is_empty() || self.procgen.cave.source_map.is_some());
+                match crate::ui_kit::footer(ui, &[B::normal(t("Fermer")), B::primary(t("Générer")).enabled(ready)]) {
+                    Some(0) => action = Some(false),
+                    Some(_) => action = Some(true),
+                    None => {}
+                }
+                return;
+            }
             if !analysed {
                 ui.colored_label(egui::Color32::from_rgb(255, 190, 80), t("Le style des murs et du mobilier vient de l'analyse de toutes les cartes du jeu."));
                 if ui.add_enabled(!self.analysis.running(), egui::Button::new(t("Analyser les cartes"))).clicked() {

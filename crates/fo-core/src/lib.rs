@@ -6,6 +6,7 @@ pub mod art;
 pub mod build;
 pub mod buildings;
 pub mod bytes;
+pub mod cave;
 pub mod check;
 pub mod construction;
 pub mod dat;
