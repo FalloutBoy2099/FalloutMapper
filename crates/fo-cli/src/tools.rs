@@ -854,6 +854,16 @@ pub fn img2tiles(
         .unwrap_or_else(fo_core::formats::Palette::grayscale);
     let tiles =
         fo_core::frm::Frm::tiles_from_rgba(w, h, &rgba, &palette, cols, rows, angle_deg, dither)?;
+    let safe_prefix: String = prefix
+        .trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .collect();
+    let prefix = if safe_prefix.is_empty() {
+        "tile"
+    } else {
+        &safe_prefix
+    };
     std::fs::create_dir_all(out_dir)
         .with_context(|| format!("création de {}", out_dir.display()))?;
     for (r, c, frm) in &tiles {

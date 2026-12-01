@@ -1,7 +1,37 @@
 //! Recherche et remplacement d'objets par prototype.
 
-use super::{Map, MapObject, word};
+use super::{Map, MapObject, read_map, word};
 use crate::formats::ProtoHeader;
+use crate::game::GameData;
+use rayon::prelude::*;
+
+/// Recherche un prototype (`pid`) en parallèle dans toutes les cartes du jeu.
+/// Renvoie `(fichier_carte, occurrences, première_élévation, premier_hexagone)` trié par occurrences décroissantes.
+pub fn find_pid_in_game(game: &GameData, pid: u32) -> Vec<(String, usize, usize, u32)> {
+    let maps = game.list_maps();
+    let mut hits: Vec<(String, usize, usize, u32)> = maps
+        .par_iter()
+        .filter_map(|entry| {
+            let bytes = game.read_map_bytes(&entry.file).ok()?;
+            let map = read_map(&bytes, game).ok()?;
+            let mut count = 0usize;
+            let mut first: Option<(usize, u32)> = None;
+            for (elev, objs) in map.objects.iter().enumerate() {
+                for o in objs {
+                    if o.pid() == pid {
+                        count += 1;
+                        if first.is_none() && o.tile() >= 0 {
+                            first = Some((elev, o.tile() as u32));
+                        }
+                    }
+                }
+            }
+            first.map(|(elev, hex)| (entry.file.clone(), count, elev, hex))
+        })
+        .collect();
+    hits.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    hits
+}
 
 impl Map {
     /// Objets (élévation, indice) dont le prototype est `pid`, dans une élévation ou dans toutes (`None`).

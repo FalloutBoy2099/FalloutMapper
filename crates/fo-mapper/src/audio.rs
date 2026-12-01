@@ -119,7 +119,11 @@ fn map_music_name(game: &fo_core::GameData, map_file: &str) -> Option<String> {
 impl MapperApp {
     /// Synchronise la lecture d'ambiance `.acm` avec la carte ouverte et l'option utilisateur.
     pub(crate) fn sync_ambient_audio(&mut self) {
-        if !self.audio.enabled {
+        if !self.audio.enabled
+            || std::env::var_os("FO_SHOT").is_some()
+            || std::env::var_os("FO_SELFTEST").is_some()
+            || std::env::var_os("FO_HIDDEN").is_some()
+        {
             if self.audio.track.is_some() {
                 self.audio.stop();
             }
@@ -142,6 +146,14 @@ impl MapperApp {
             return;
         }
         let stem = music.trim_end_matches(".acm").trim_end_matches(".ACM");
+        if stem.is_empty()
+            || stem.contains('/')
+            || stem.contains('\\')
+            || stem.contains("..")
+        {
+            self.audio.stop();
+            return;
+        }
         let candidates = [
             format!("sound/music/{stem}.acm"),
             format!("data/sound/music/{stem}.acm"),

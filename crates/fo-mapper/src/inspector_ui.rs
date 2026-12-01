@@ -145,31 +145,7 @@ impl MapperApp {
 
     fn find_pid_examples(&mut self, pid: u32) {
         let Some(g) = &self.game else { return };
-        let mut hits = Vec::new();
-        for entry in &g.maps {
-            let Ok(bytes) = g.data.read_map_bytes(&entry.file) else {
-                continue;
-            };
-            let Ok(map) = fo_core::read_map(&bytes, &*g.data) else {
-                continue;
-            };
-            let mut count = 0usize;
-            let mut first: Option<(usize, u32)> = None;
-            for (elev, objs) in map.objects.iter().enumerate() {
-                for o in objs {
-                    if o.pid() == pid {
-                        count += 1;
-                        if first.is_none() && o.tile() >= 0 {
-                            first = Some((elev, o.tile() as u32));
-                        }
-                    }
-                }
-            }
-            if let Some((elev, hex)) = first {
-                hits.push((entry.file.clone(), count, elev, hex));
-            }
-        }
-        hits.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let hits = fo_core::map::find_pid_in_game(&g.data, pid);
         self.status = format!(
             "PID {pid:08X} : trouvé dans {} carte(s) du jeu",
             hits.len()

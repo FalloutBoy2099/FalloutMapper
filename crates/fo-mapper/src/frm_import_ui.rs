@@ -401,8 +401,7 @@ impl MapperApp {
                             }
                         } else if do_save {
                             let out_dir = Path::new(self.frm_import.output.trim());
-                            let prefix = self.frm_import.prefix.trim();
-                            let prefix = if prefix.is_empty() { "tile" } else { prefix };
+                            let prefix = Self::sanitize_tile_prefix(&self.frm_import.prefix);
                             let res: Result<usize, String> = (|| {
                                 std::fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
                                 for (r, c, frm) in &tiles {
@@ -439,15 +438,27 @@ impl MapperApp {
         }
     }
 
-    /// Déploie les tuiles 80×36 dans `<master_patches>/art/tiles/`, met à jour `tiles.lst` (avec `.bak`)
+    fn sanitize_tile_prefix(raw: &str) -> String {
+    let clean: String = raw
+        .trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .collect();
+    if clean.is_empty() {
+        "tile".to_string()
+    } else {
+        clean
+    }
+}
+
+/// Déploie les tuiles 80×36 dans `<master_patches>/art/tiles/`, met à jour `tiles.lst` (avec `.bak`)
     /// et crée un tampon prêt à poser dans la bibliothèque de motifs.
     fn deploy_tiles_to_mod(&mut self, tiles: &[(u16, u16, Frm)]) -> Result<String, String> {
         let g = self
             .game
             .as_ref()
             .ok_or_else(|| "aucun dossier de jeu ouvert".to_string())?;
-        let prefix = self.frm_import.prefix.trim();
-        let prefix = if prefix.is_empty() { "tile" } else { prefix };
+        let prefix = Self::sanitize_tile_prefix(&self.frm_import.prefix);
         let tiles_dir = g
             .data
             .root

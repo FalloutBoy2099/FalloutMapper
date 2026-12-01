@@ -64,10 +64,26 @@ fn binary_and_text_parsers_never_panic_on_malformed_inputs() {
         let _ = ProtoHeader::parse(&data);
         let _ = MapEdge::parse(&data);
         let _ = fo_core::save::SaveHeader::parse(&data);
+        let _ = fo_core::acm::AcmInfo::parse(&data);
+        let _ = fo_core::acm::AcmAudio::decode(&data);
         let _ = read_map(&data, &NoProtos);
         let _ = MsgFile::parse(&data);
         let _ = parse_lst(&data);
         let text = String::from_utf8_lossy(&data);
         let _ = IniDoc::parse(&text);
     }
+
+    // Garde-fou bombe de décompression ACM (> MAX_DECODED_SAMPLES)
+    let mut bomb = Vec::new();
+    bomb.extend_from_slice(&fo_core::acm::ACM_SIGNATURE);
+    bomb.extend_from_slice(&u32::MAX.to_le_bytes());
+    bomb.extend_from_slice(&2u16.to_le_bytes());
+    bomb.extend_from_slice(&22050u16.to_le_bytes());
+    bomb.extend_from_slice(&(1u16 | (4u16 << 4)).to_le_bytes());
+    assert!(fo_core::acm::AcmAudio::decode(&bomb).is_err());
+
+    // Garde-fou tiles_from_rgba sur entrées invalides
+    let pal = Palette::grayscale();
+    assert!(Frm::tiles_from_rgba(0, 8, &[], &pal, 1, 1, 0.0, false).is_err());
+    assert!(Frm::tiles_from_rgba(2, 2, &[0u8; 16], &pal, 0, 1, 0.0, false).is_err());
 }

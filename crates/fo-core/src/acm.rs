@@ -8,6 +8,8 @@ use crate::error::{Error, Result};
 
 /// Signature des fichiers Interplay ACM (`0x01032897` en petit-boutiste).
 pub const ACM_SIGNATURE: [u8; 4] = [0x97, 0x28, 0x03, 0x01];
+/// Plafond de sécurité sur le nombre d'échantillons décodés (~128 Mo PCM, ~24 min stéréo à 22 kHz).
+pub const MAX_DECODED_SAMPLES: usize = 64 * 1024 * 1024;
 
 const MAP_1BIT: [i32; 2] = [-1, 1];
 const MAP_2BIT_NEAR: [i32; 4] = [-2, -1, 1, 2];
@@ -33,10 +35,10 @@ impl AcmInfo {
         if data[0..4] != ACM_SIGNATURE {
             return Err(Error::format("signature ACM invalide"));
         }
-        let total_samples = u32::from_le_bytes(data[4..8].try_into().unwrap());
-        let channels = u16::from_le_bytes(data[8..10].try_into().unwrap());
-        let sample_rate = u16::from_le_bytes(data[10..12].try_into().unwrap());
-        let attrs = u16::from_le_bytes(data[12..14].try_into().unwrap());
+        let total_samples = u32::from_le_bytes([data[4], data[5], data[6], data[7]]);
+        let channels = u16::from_le_bytes([data[8], data[9]]);
+        let sample_rate = u16::from_le_bytes([data[10], data[11]]);
+        let attrs = u16::from_le_bytes([data[12], data[13]]);
         let levels = (attrs & 0x0F) as u8;
         let subblocks = attrs >> 4;
         if channels == 0 || channels > 2 {
@@ -44,6 +46,9 @@ impl AcmInfo {
         }
         if sample_rate == 0 || subblocks == 0 {
             return Err(Error::format("paramètres ACM invalides (fréquence ou sous-blocs nuls)"));
+        }
+        if total_samples as usize > MAX_DECODED_SAMPLES {
+            return Err(Error::format("flux ACM trop volumineux (> 64M échantillons)"));
         }
         let cols = 1usize << levels;
         let block_len = cols.saturating_mul(subblocks as usize);

@@ -9,6 +9,7 @@ mod script_edit;
 mod writer;
 
 pub use edit::{DrawOrder, TileLayer};
+pub use find::find_pid_in_game;
 pub use model::*;
 pub use reader::{ProtoResolver, is_map, read_map};
 pub use script_edit::{
