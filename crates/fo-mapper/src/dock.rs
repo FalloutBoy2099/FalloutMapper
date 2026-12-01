@@ -251,10 +251,11 @@ impl MapperApp {
                         });
                 });
             if !open {
-                match p {
-                    DockPanel::Maps => self.show_left = false,
-                    DockPanel::Tools | DockPanel::Inspector => self.show_right = false,
-                }
+                let home = match p {
+                    DockPanel::Maps => DockZone::Left,
+                    DockPanel::Tools | DockPanel::Inspector => DockZone::Right,
+                };
+                self.dock.set_zone(p, home);
             }
         }
 

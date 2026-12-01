@@ -17,6 +17,7 @@ fo-script.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 png.workspace = true
+rayon.workspace = true
 serde_json.workspace = true
 
 [lints]

@@ -1248,6 +1248,7 @@ dependencies = [
  "fo-scene",
  "fo-script",
  "png",
+ "rayon",
  "serde_json",
 ]
 

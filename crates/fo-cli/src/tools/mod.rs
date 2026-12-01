@@ -417,27 +417,24 @@ pub fn parse_pid(raw: &str) -> Result<u32> {
     }
 }
 
-/// Recherche toutes les occurrences d'un PID dans toutes les cartes de l'installation.
+/// Recherche toutes les occurrences d'un PID en parallèle dans toutes les cartes de l'installation.
 pub fn find_pid_data(game: &Arc<GameData>, pid: u32, limit: usize) -> Value {
+    use rayon::prelude::*;
     let proto_name = game
         .proto_entry(pid)
         .map(|p| if p.name.is_empty() { p.file } else { p.name })
         .unwrap_or_default();
-    let mut total = 0usize;
-    let mut maps_with_hits = 0usize;
-    let mut hits: Vec<Value> = Vec::new();
-    for entry in game.list_maps() {
-        let Ok(map) = load(game, &entry.file) else {
-            continue;
-        };
-        let mut in_map = 0usize;
-        for (e, list) in map.objects.iter().enumerate() {
-            for o in list {
-                if o.pid() == pid {
-                    total += 1;
-                    in_map += 1;
-                    if hits.len() < limit {
-                        hits.push(json!({
+    let maps = game.list_maps();
+    let mut per_map: Vec<(usize, Vec<Value>)> = maps
+        .par_iter()
+        .enumerate()
+        .filter_map(|(idx, entry)| {
+            let map = load(game, &entry.file).ok()?;
+            let mut local = Vec::new();
+            for (e, list) in map.objects.iter().enumerate() {
+                for o in list {
+                    if o.pid() == pid {
+                        local.push(json!({
                             "carte": entry.file,
                             "élévation": e,
                             "hex": o.tile(),
@@ -447,9 +444,18 @@ pub fn find_pid_data(game: &Arc<GameData>, pid: u32, limit: usize) -> Value {
                     }
                 }
             }
-        }
-        if in_map > 0 {
-            maps_with_hits += 1;
+            (!local.is_empty()).then_some((idx, local))
+        })
+        .collect();
+    per_map.sort_by_key(|(idx, _)| *idx);
+    let maps_with_hits = per_map.len();
+    let mut total = 0usize;
+    let mut hits = Vec::new();
+    for (_, list) in per_map {
+        total += list.len();
+        if hits.len() < limit {
+            let take = limit - hits.len();
+            hits.extend(list.into_iter().take(take));
         }
     }
     json!({
