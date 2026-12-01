@@ -81,13 +81,13 @@ impl MapperApp {
         self.delete_selected();
     }
 
-    /// Colle le presse-papiers : l'objet principal arrive sous le curseur, les autres (et les tuiles) gardent leur position relative.
+    /// Active le mode collage interactif : un fantôme suit le curseur, chaque clic gauche pose une copie, Échap ou clic droit quitte.
     pub(crate) fn paste_clipboard(&mut self) {
-        let Some(clip) = self.clip.clone() else {
+        if self.clip.is_none() || !self.edit.enabled {
             return;
-        };
-        let target = self.hover_hex.unwrap_or(clip.anchor);
-        self.paste_objects(&clip, target);
+        }
+        self.edit.pasting = true;
+        self.status = t("Mode collage : clic gauche pour coller, Échap ou clic droit pour quitter.").into();
     }
 
     /// Colle des objets et/ou cases sur la carte active autour de `target`.
@@ -142,7 +142,7 @@ impl MapperApp {
 
     /// Menu contextuel (clic droit) sur la carte : cloner, supprimer, ouvrir le script de l'élément sélectionné.
     pub(crate) fn canvas_context_menu(&mut self, response: &egui::Response) {
-        if !self.edit.enabled {
+        if !self.edit.enabled || self.edit.pasting {
             return;
         }
         let primary = self.selection.primary();

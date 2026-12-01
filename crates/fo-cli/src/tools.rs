@@ -835,6 +835,43 @@ pub fn img2frm(
     Ok(())
 }
 
+/// Projette une image PNG vue de dessus en une grille `cols × rows` de tuiles `.frm` 80×36 isométriques.
+#[allow(clippy::too_many_arguments)]
+pub fn img2tiles(
+    game: Option<&Arc<GameData>>,
+    input: &std::path::Path,
+    out_dir: &std::path::Path,
+    cols: u16,
+    rows: u16,
+    angle_deg: f32,
+    prefix: &str,
+    dither: bool,
+) -> Result<()> {
+    let (w, h, rgba) = read_png_rgba(input)?;
+    let palette = game
+        .and_then(|g| g.read("color.pal").ok())
+        .and_then(|b| fo_core::formats::Palette::parse(&b).ok())
+        .unwrap_or_else(fo_core::formats::Palette::grayscale);
+    let tiles =
+        fo_core::frm::Frm::tiles_from_rgba(w, h, &rgba, &palette, cols, rows, angle_deg, dither)?;
+    std::fs::create_dir_all(out_dir)
+        .with_context(|| format!("création de {}", out_dir.display()))?;
+    for (r, c, frm) in &tiles {
+        let bytes = frm.to_bytes()?;
+        fo_core::frm::Frm::parse(&bytes)?;
+        let path = out_dir.join(format!("{prefix}_r{r:02}_c{c:02}.frm"));
+        std::fs::write(&path, &bytes)
+            .with_context(|| format!("écriture de {}", path.display()))?;
+    }
+    println!(
+        "{} ({w}×{h}) → {} tuile(s) 80×36 ({cols}×{rows}, angle {angle_deg}°) dans {}",
+        input.display(),
+        tiles.len(),
+        out_dir.display()
+    );
+    Ok(())
+}
+
 /// Contrôle statique d'un script (`.ssl` sur disque ou `.int` compilé du jeu).
 pub fn lint_script_data(
     game: Option<&Arc<GameData>>,
@@ -987,12 +1024,26 @@ pub fn quests(game: &Arc<GameData>, filter: Option<&str>, as_json: bool) -> Resu
     })
 }
 
-/// Tables de rencontres aléatoires de `data/worldmap.txt`.
+/// Extrait la valeur numérique d'un champ `clé:valeur` (ex. `Chance:15%` ou `Msg:3001`) dans une définition de rencontre.
+fn extract_enc_field(def: &str, field: &str) -> Option<i32> {
+    let lower = def.to_ascii_lowercase();
+    let needle = format!("{}:", field.to_ascii_lowercase());
+    let pos = lower.find(&needle)?;
+    let rest = def[pos + needle.len()..].trim_start();
+    let digits: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '-')
+        .collect();
+    digits.parse::<i32>().ok()
+}
+
+/// Tables de rencontres aléatoires de `data/worldmap.txt` (avec probabilités `Chance:XX%` et textes `worldmap.msg`).
 pub fn encounters_data(game: &Arc<GameData>, filter: Option<&str>) -> Result<Value> {
     let text = game
         .read_data_text("data/worldmap.txt")
         .context("data/worldmap.txt introuvable")?;
     let doc = fo_core::ini_doc::IniDoc::parse(&text);
+    let wmsg = game.messages("game/worldmap.msg");
     let needle = filter.map(str::to_lowercase);
     let mut tables = Vec::new();
     for sec in &doc.sections {
@@ -1005,15 +1056,41 @@ pub fn encounters_data(game: &Arc<GameData>, filter: Option<&str>) -> Result<Val
         }
         let lookup = sec.get("lookup_name").unwrap_or_default();
         let maps = sec.get("maps").unwrap_or_default();
-        let mut entries = Vec::new();
+        let mut raw_entries = Vec::new();
+        let mut total_chance: u32 = 0;
         for key in sec.keys() {
             if !key.to_ascii_lowercase().starts_with("enc_") {
                 continue;
             }
             if let Some(val) = sec.get(&key) {
-                entries.push(json!({ "clé": key, "définition": val }));
+                let chance = extract_enc_field(&val, "chance")
+                    .filter(|&c| c >= 0)
+                    .map(|c| c as u32);
+                if let Some(c) = chance {
+                    total_chance = total_chance.saturating_add(c);
+                }
+                let msg_text = extract_enc_field(&val, "msg")
+                    .and_then(|id| wmsg.as_ref()?.get(id))
+                    .map(|e| e.text.clone());
+                raw_entries.push((key, val, chance, msg_text));
             }
         }
+        let entries: Vec<Value> = raw_entries
+            .into_iter()
+            .map(|(key, val, chance, msg_text)| {
+                let pct = chance.and_then(|c| {
+                    (total_chance > 0)
+                        .then(|| (c as f64 * 1000.0 / total_chance as f64).round() / 10.0)
+                });
+                json!({
+                    "clé": key,
+                    "définition": val,
+                    "chance": chance,
+                    "probabilité_pct": pct,
+                    "texte": msg_text,
+                })
+            })
+            .collect();
         if let Some(n) = &needle {
             let matches_head = sec.name.to_lowercase().contains(n.as_str())
                 || lookup.to_lowercase().contains(n.as_str())
@@ -1024,6 +1101,11 @@ pub fn encounters_data(game: &Arc<GameData>, filter: Option<&str>) -> Result<Val
                     .unwrap_or("")
                     .to_lowercase()
                     .contains(n.as_str())
+                    || e["texte"]
+                        .as_str()
+                        .unwrap_or("")
+                        .to_lowercase()
+                        .contains(n.as_str())
             });
             if !matches_head && !matches_entry {
                 continue;
@@ -1033,6 +1115,7 @@ pub fn encounters_data(game: &Arc<GameData>, filter: Option<&str>) -> Result<Val
             "table": sec.name,
             "nom": lookup,
             "cartes": maps,
+            "total_chance": total_chance,
             "rencontres": entries,
         }));
     }
@@ -1044,16 +1127,182 @@ pub fn encounters(game: &Arc<GameData>, filter: Option<&str>, as_json: bool) -> 
     print(&v, as_json, || {
         let tables = v["tables"].as_array();
         for t in tables.into_iter().flatten() {
-            let count = t["rencontres"].as_array().map_or(0, Vec::len);
+            let encs = t["rencontres"].as_array();
+            let count = encs.map_or(0, Vec::len);
+            let total = t["total_chance"].as_u64().unwrap_or(0);
             println!(
-                "{} — {} ({} rencontres) [{}]",
+                "{} — {} ({} rencontres, total {}%) [{}]",
                 t["table"].as_str().unwrap_or(""),
                 t["nom"].as_str().unwrap_or(""),
                 count,
+                total,
                 t["cartes"].as_str().unwrap_or("")
             );
+            if filter.is_some() {
+                for e in encs.into_iter().flatten() {
+                    let pct = e["probabilité_pct"]
+                        .as_f64()
+                        .map(|p| format!("{p:>5.1}%"))
+                        .unwrap_or_else(|| "    - ".to_string());
+                    let txt = e["texte"]
+                        .as_str()
+                        .map(|s| format!(" — {s}"))
+                        .unwrap_or_default();
+                    println!(
+                        "  {}  {}: {}{}",
+                        pct,
+                        e["clé"].as_str().unwrap_or(""),
+                        e["définition"].as_str().unwrap_or(""),
+                        txt
+                    );
+                }
+            }
         }
         println!("{} table(s)", tables.map_or(0, Vec::len));
+    })
+}
+
+/// Holodisques du Pip-Boy (`data/holodisk.txt` + `text/<lang>/game/pipboy.msg`).
+pub fn holodisks(game: &Arc<GameData>, filter: Option<&str>, as_json: bool) -> Result<()> {
+    let text = game
+        .read_data_text("data/holodisk.txt")
+        .context("data/holodisk.txt introuvable")?;
+    let doc = fo_core::ini_doc::IniDoc::parse(&text);
+    let pip = game.messages("game/pipboy.msg");
+    let needle = filter.map(str::to_lowercase);
+    let mut rows = Vec::new();
+    for sec in &doc.sections {
+        let gvar = sec
+            .get("GVAR")
+            .or_else(|| sec.get("gvar"))
+            .unwrap_or_default();
+        let name_id = sec
+            .get("Name")
+            .or_else(|| sec.get("name"))
+            .and_then(|s| s.trim().parse::<i32>().ok());
+        let desc_id = sec
+            .get("Description")
+            .or_else(|| sec.get("description"))
+            .and_then(|s| s.trim().parse::<i32>().ok());
+        let title = name_id
+            .and_then(|id| pip.as_ref()?.get(id))
+            .map(|e| e.text.clone())
+            .unwrap_or_default();
+        let excerpt = desc_id
+            .and_then(|id| pip.as_ref()?.get(id))
+            .map(|e| e.text.lines().next().unwrap_or("").to_string())
+            .unwrap_or_default();
+        if let Some(n) = &needle
+            && !sec.name.to_lowercase().contains(n.as_str())
+            && !gvar.to_lowercase().contains(n.as_str())
+            && !title.to_lowercase().contains(n.as_str())
+            && !excerpt.to_lowercase().contains(n.as_str())
+        {
+            continue;
+        }
+        rows.push(json!({
+            "section": sec.name,
+            "gvar": gvar,
+            "message_nom": name_id,
+            "message_texte": desc_id,
+            "titre": title,
+            "extrait": excerpt,
+        }));
+    }
+    print(&json!({ "holodisques": rows }), as_json, || {
+        for h in &rows {
+            println!(
+                "{:<18} GVAR {:<6} {}",
+                h["section"].as_str().unwrap_or(""),
+                h["gvar"].as_str().unwrap_or("-"),
+                h["titre"].as_str().unwrap_or("")
+            );
+        }
+        println!("{} holodisque(s)", rows.len());
+    })
+}
+
+/// Titres de karma (`game/editor.msg` 6000..=6008) et réputations (`data/karmavar.txt`).
+pub fn karma(game: &Arc<GameData>, as_json: bool) -> Result<()> {
+    const THRESHOLDS: [(i32, &str); 9] = [
+        (6000, ">= 1000"),
+        (6001, "750..999"),
+        (6002, "500..749"),
+        (6003, "250..499"),
+        (6004, "-249..249"),
+        (6005, "-499..-250"),
+        (6006, "-749..-500"),
+        (6007, "-999..-750"),
+        (6008, "<= -1000"),
+    ];
+    let editor = game.messages("game/editor.msg");
+    let mut titles = Vec::new();
+    if let Some(msg) = &editor {
+        for (id, range) in THRESHOLDS {
+            if let Some(e) = msg.get(id) {
+                titles.push(json!({
+                    "message": id,
+                    "plage": range,
+                    "titre": e.text,
+                }));
+            }
+        }
+    }
+    let mut reputations = Vec::new();
+    if let Some(text) = game.read_data_text("data/karmavar.txt") {
+        let doc = fo_core::ini_doc::IniDoc::parse(&text);
+        for sec in &doc.sections {
+            let gvar = sec
+                .get("GVAR")
+                .or_else(|| sec.get("gvar"))
+                .unwrap_or_default();
+            let name_id = sec
+                .get("Name")
+                .or_else(|| sec.get("name"))
+                .and_then(|s| s.trim().parse::<i32>().ok());
+            let desc_id = sec
+                .get("Description")
+                .or_else(|| sec.get("description"))
+                .and_then(|s| s.trim().parse::<i32>().ok());
+            let title = name_id
+                .and_then(|id| editor.as_ref()?.get(id))
+                .map(|e| e.text.clone())
+                .unwrap_or_default();
+            reputations.push(json!({
+                "section": sec.name,
+                "gvar": gvar,
+                "message_nom": name_id,
+                "message_description": desc_id,
+                "titre": title,
+            }));
+        }
+    }
+    if titles.is_empty() && reputations.is_empty() {
+        bail!("ni game/editor.msg (6000..6008) ni data/karmavar.txt n'ont été trouvés");
+    }
+    let v = json!({ "titres": titles, "réputations": reputations });
+    print(&v, as_json, || {
+        if !titles.is_empty() {
+            println!("Titres de karma ({}) :", titles.len());
+            for t in &titles {
+                println!(
+                    "  {:<12} {}",
+                    t["plage"].as_str().unwrap_or(""),
+                    t["titre"].as_str().unwrap_or("")
+                );
+            }
+        }
+        if !reputations.is_empty() {
+            println!("Réputations ({}) :", reputations.len());
+            for r in &reputations {
+                println!(
+                    "  {:<24} GVAR {:<6} {}",
+                    r["section"].as_str().unwrap_or(""),
+                    r["gvar"].as_str().unwrap_or("-"),
+                    r["titre"].as_str().unwrap_or("")
+                );
+            }
+        }
     })
 }
 

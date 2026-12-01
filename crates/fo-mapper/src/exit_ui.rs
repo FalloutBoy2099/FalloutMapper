@@ -468,20 +468,24 @@ impl MapperApp {
         }
     }
 
+    fn active_blocker_pid(&self) -> u32 {
+        match self.edit.blocker_kind {
+            crate::edit_ui::BlockerKind::Scroll => SCROLL_BLOCKER_PID,
+            crate::edit_ui::BlockerKind::Wall => fo_core::map::exit::WALL_BLOCKER_PID,
+        }
+    }
+
     fn paint_blocker_at(&mut self, hex: u32) {
         let e = self.elevation;
-        let Some(info) = self
-            .game
-            .as_ref()
-            .and_then(|g| g.data.proto_info(SCROLL_BLOCKER_PID))
-        else {
-            self.status = crate::i18n::t("Prototype de bloqueur de défilement introuvable.").into();
+        let pid = self.active_blocker_pid();
+        let Some(info) = self.game.as_ref().and_then(|g| g.data.proto_info(pid)) else {
+            self.status = crate::i18n::t("Prototype de bloqueur introuvable.").into();
             return;
         };
         self.mutate(Some("blocker_brush"), |m, _| {
             if m.objects[e]
                 .iter()
-                .any(|o| o.is_scroll_blocker() && o.tile() == hex as i32)
+                .any(|o| o.pid() == pid && o.tile() == hex as i32)
             {
                 return false;
             }
@@ -496,22 +500,20 @@ impl MapperApp {
 
     fn erase_blocker_at(&mut self, hex: u32) {
         let e = self.elevation;
+        let pid = self.active_blocker_pid();
         self.mutate(Some("blocker_erase"), |m, _| {
             let before = m.objects[e].len();
-            m.objects[e].retain(|o| !(o.is_scroll_blocker() && o.tile() == hex as i32));
+            m.objects[e].retain(|o| !(o.pid() == pid && o.tile() == hex as i32));
             m.objects[e].len() != before
         });
     }
 
-    /// Pose des bloqueurs de défilement sur le contour du rectangle (en coordonnées du monde).
+    /// Pose des bloqueurs sur le contour du rectangle (en coordonnées du monde).
     fn place_blockers(&mut self, rect: Rect) {
         let e = self.elevation;
-        let Some(info) = self
-            .game
-            .as_ref()
-            .and_then(|g| g.data.proto_info(SCROLL_BLOCKER_PID))
-        else {
-            self.status = crate::i18n::t("Prototype de bloqueur de défilement introuvable.").into();
+        let pid = self.active_blocker_pid();
+        let Some(info) = self.game.as_ref().and_then(|g| g.data.proto_info(pid)) else {
+            self.status = crate::i18n::t("Prototype de bloqueur introuvable.").into();
             return;
         };
         let border = geom::hexes_on_rect_border(rect.min.x, rect.min.y, rect.max.x, rect.max.y);
@@ -520,7 +522,7 @@ impl MapperApp {
             for h in border {
                 if m.objects[e]
                     .iter()
-                    .any(|o| o.is_scroll_blocker() && o.tile() == h as i32)
+                    .any(|o| o.pid() == pid && o.tile() == h as i32)
                 {
                     continue;
                 }

@@ -290,7 +290,10 @@ impl MapperApp {
             self.select_all();
         }
         if deselect || escape {
-            if !locked {
+            if self.edit.pasting {
+                self.edit.pasting = false;
+                self.status.clear();
+            } else if !locked {
                 self.deselect_all();
             }
             self.edit.drag = None;
@@ -316,6 +319,21 @@ impl MapperApp {
         let press_world = ui
             .input(|i| i.pointer.press_origin())
             .map(|p| self.camera.screen_to_world(response.rect, p));
+        // Mode collage interactif : clic gauche pose une copie, clic droit quitte le mode.
+        if self.edit.pasting {
+            if response.clicked_by(egui::PointerButton::Secondary) {
+                self.edit.pasting = false;
+                self.status.clear();
+                return false;
+            }
+            if response.clicked_by(primary)
+                && let (Some(clip), Some(tile)) = (self.clip.clone(), self.hover_hex)
+            {
+                self.paste_objects(&clip, tile);
+                return true;
+            }
+            return false;
+        }
         // Clic droit sans glisser : annule l'outil en cours (le glisser droit déplace la vue).
         if response.clicked_by(egui::PointerButton::Secondary)
             && self.edit.tool == Tool::Exit

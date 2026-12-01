@@ -34,6 +34,14 @@ pub(crate) enum BlockerMode {
     Erase,
 }
 
+/// Type de bloqueur posé/effacé par l'outil « Bloqueurs ».
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BlockerKind {
+    #[default]
+    Scroll,
+    Wall,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Tool {
     Select,
@@ -114,6 +122,9 @@ pub(crate) struct EditState {
     /// Début (écran) du rectangle de bloqueurs de défilement en cours.
     pub blocker_start: Option<Pos2>,
     pub blocker_mode: BlockerMode,
+    pub blocker_kind: BlockerKind,
+    /// Mode collage interactif (fantôme sous le curseur, clic gauche pour poser, Échap/clic droit pour quitter).
+    pub pasting: bool,
     /// Dernier clic de sélection (point du monde, rang dans la pile) pour parcourir les éléments superposés.
     pub last_click: Option<(Pos2, usize)>,
     pub place_type: ObjectType,
@@ -162,6 +173,8 @@ impl Default for EditState {
             place_orientation: 0,
             blocker_start: None,
             blocker_mode: BlockerMode::Rect,
+            blocker_kind: BlockerKind::Scroll,
+            pasting: false,
             last_click: None,
             place_type: ObjectType::Scenery,
             place: None,
@@ -184,6 +197,7 @@ impl EditState {
         self.tool = tool;
         self.wall.start = None;
         self.drag = None;
+        self.pasting = false;
     }
 
     /// Nouvelle carte chargée : l'historique ne vaut plus.
@@ -197,6 +211,7 @@ impl EditState {
         self.band = None;
         self.exit.points.clear();
         self.blocker_start = None;
+        self.pasting = false;
         self.last_click = None;
         self.stroke = false;
         self.last_tag = None;

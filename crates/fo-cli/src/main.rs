@@ -155,6 +155,27 @@ enum Command {
         #[arg(long)]
         no_dither: bool,
     },
+    /// Découpe et projette une image PNG en tuiles isométriques Fallout 2 (80×36 `.frm`).
+    Img2Tiles {
+        /// Image PNG source (vue de dessus).
+        input: PathBuf,
+        /// Dossier de sortie pour les fichiers `<prefix>_rXX_cYY.frm`.
+        #[arg(short, long)]
+        output: PathBuf,
+        #[arg(long, default_value_t = 2)]
+        cols: u16,
+        #[arg(long, default_value_t = 2)]
+        rows: u16,
+        /// Rotation en degrés avant projection isométrique.
+        #[arg(long, default_value_t = 0.0)]
+        angle: f32,
+        /// Préfixe des fichiers `.frm` générés.
+        #[arg(long, default_value = "tile")]
+        prefix: String,
+        /// Désactive le tramage Floyd-Steinberg.
+        #[arg(long)]
+        no_dither: bool,
+    },
     /// Linter statique d'un script (`.ssl` sur disque ou `.int` compilé du jeu).
     LintScript {
         /// Chemin d'un fichier `.ssl`/`.int`, ou nom d'un script du jeu.
@@ -183,6 +204,17 @@ enum Command {
     },
     /// Fins du jeu (`data/endgame.txt`) et écrans de mort (`data/enddeath.txt`).
     Endings {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Holodisques du Pip-Boy (`data/holodisk.txt` + `pipboy.msg`).
+    Holodisks {
+        filter: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Titres de karma (`game/editor.msg`) et réputations (`data/karmavar.txt`).
+    Karma {
         #[arg(long)]
         json: bool,
     },
@@ -288,6 +320,33 @@ fn main() -> Result<()> {
             !*no_dither,
         );
     }
+    if let Command::Img2Tiles {
+        input,
+        output,
+        cols,
+        rows,
+        angle,
+        prefix,
+        no_dither,
+    } = &cli.command
+    {
+        let game = match &cli.game {
+            Some(dir) => Some(Arc::new(
+                GameData::open(dir).with_context(|| format!("ouverture de {}", dir.display()))?,
+            )),
+            None => None,
+        };
+        return tools::img2tiles(
+            game.as_ref(),
+            input,
+            output,
+            *cols,
+            *rows,
+            *angle,
+            prefix,
+            !*no_dither,
+        );
+    }
     if let Command::LintScript {
         target,
         include,
@@ -326,6 +385,7 @@ fn main() -> Result<()> {
         | Command::SslXref { .. }
         | Command::Mcp
         | Command::Img2Frm { .. }
+        | Command::Img2Tiles { .. }
         | Command::LintScript { .. }
         | Command::Save { .. } => {
             unreachable!("traité avant l'ouverture du jeu")
@@ -358,6 +418,8 @@ fn main() -> Result<()> {
         Command::Encounters { filter, json } => tools::encounters(&game, filter.as_deref(), json)?,
         Command::Party { json } => tools::party(&game, json)?,
         Command::Endings { json } => tools::endings(&game, json)?,
+        Command::Holodisks { filter, json } => tools::holodisks(&game, filter.as_deref(), json)?,
+        Command::Karma { json } => tools::karma(&game, json)?,
         Command::ProtoEdit {
             pid,
             fid,
@@ -788,7 +850,32 @@ mod tests {
         .unwrap();
         std::fs::write(
             data.join("data/worldmap.txt"),
-            "[Encounter Table 0]\r\nlookup_name=Arroyo\r\nmaps=Desert 1\r\nenc_00=Chance:50%, Enc:(1-3) Geckos\r\n",
+            "[Encounter Table 0]\r\nlookup_name=Arroyo\r\nmaps=Desert 1\r\nenc_00=Chance:50%, Enc:(1-3) Geckos, Msg:3001\r\nenc_01=Chance:50%, Enc:Merchant\r\n",
+        )
+        .unwrap();
+        std::fs::write(
+            data.join("text/english/game/worldmap.msg"),
+            "{3001}{}{Meute de geckos}\r\n",
+        )
+        .unwrap();
+        std::fs::write(
+            data.join("data/holodisk.txt"),
+            "[Holodisk 0]\r\nGVAR=150\r\nName=100\r\nDescription=101\r\n",
+        )
+        .unwrap();
+        std::fs::write(
+            data.join("text/english/game/pipboy.msg"),
+            "{100}{}{Journal de l'Abri 13}\r\n{101}{}{Entrée du superviseur}\r\n",
+        )
+        .unwrap();
+        std::fs::write(
+            data.join("text/english/game/editor.msg"),
+            "{6000}{}{Sauveur des damnés}\r\n{6004}{}{Voyageur}\r\n{7000}{}{Enfant des étoiles}\r\n",
+        )
+        .unwrap();
+        std::fs::write(
+            data.join("data/karmavar.txt"),
+            "[Karma 0]\r\nGVAR=200\r\nName=7000\r\n",
         )
         .unwrap();
         std::fs::write(
@@ -810,9 +897,49 @@ mod tests {
         tools::quests(&game, Some("JEK"), true).unwrap();
         tools::encounters(&game, None, false).unwrap();
         tools::encounters(&game, Some("Gecko"), true).unwrap();
+        let enc_v = tools::encounters_data(&game, None).unwrap();
+        assert_eq!(enc_v["tables"][0]["total_chance"], 100);
+        assert_eq!(enc_v["tables"][0]["rencontres"][0]["chance"], 50);
+        assert_eq!(enc_v["tables"][0]["rencontres"][0]["probabilité_pct"], 50.0);
+        assert_eq!(
+            enc_v["tables"][0]["rencontres"][0]["texte"],
+            "Meute de geckos"
+        );
+        tools::holodisks(&game, None, false).unwrap();
+        tools::holodisks(&game, Some("Abri 13"), true).unwrap();
+        tools::karma(&game, false).unwrap();
+        tools::karma(&game, true).unwrap();
         tools::party(&game, true).unwrap();
         tools::endings(&game, true).unwrap();
         tools::lint_script(None, ssl_path.to_str().unwrap(), &[], true).unwrap();
+
+        // Test img2tiles (PNG synthétique 8×8 → 2×2 tuiles .frm 80×36)
+        let png_path = dir.join("src.png");
+        {
+            let f = std::fs::File::create(&png_path).unwrap();
+            let mut enc = png::Encoder::new(f, 8, 8);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            let mut w = enc.write_header().unwrap();
+            let data = vec![160u8; 8 * 8 * 4];
+            w.write_image_data(&data).unwrap();
+        }
+        let tiles_dir = dir.join("tiles_out");
+        tools::img2tiles(None, &png_path, &tiles_dir, 2, 2, 15.0, "sol", false).unwrap();
+        for r in 0..2 {
+            for c in 0..2 {
+                let p = tiles_dir.join(format!("sol_r{r:02}_c{c:02}.frm"));
+                let bytes = std::fs::read(&p).unwrap();
+                let parsed = fo_core::frm::Frm::parse(&bytes).unwrap();
+                assert_eq!(
+                    (
+                        parsed.directions[0].frames[0].width,
+                        parsed.directions[0].frames[0].height
+                    ),
+                    (80, 36)
+                );
+            }
+        }
 
         // Test proto-edit sur un prototype scenery synthétique.
         std::fs::create_dir_all(data.join("proto/scenery")).unwrap();

@@ -45,6 +45,77 @@ impl MapperApp {
         };
         let (hx, hy) = geom::hex_to_screen(hex);
         let hc = Pos2::new(hx as f32, hy as f32);
+        if self.edit.pasting
+            && let Some(clip) = self.clip.clone()
+        {
+            outline(painter, &hex_diamond(hc), Color32::from_rgb(100, 230, 180));
+            for o in &clip.objects {
+                let t_hex = (o.tile() >= 0)
+                    .then(|| geom::hex_translate(o.tile() as u32, clip.anchor, hex))
+                    .flatten()
+                    .unwrap_or(hex);
+                let (ox, oy) = geom::hex_to_screen(t_hex);
+                let orient = (o.words[fo_core::map::word::ORIENTATION].max(0) as u32) % 6;
+                if let Some(g) = &self.game
+                    && let Some((_, sprite)) = g.art.object_sprite(Fid(o.fid()), orient, 0)
+                {
+                    let rect = Rect::from_min_size(
+                        Pos2::new(ox as f32 + sprite.origin_x as f32, oy as f32 + sprite.origin_y as f32),
+                        Vec2::new(sprite.width as f32, sprite.height as f32),
+                    );
+                    let tex = self.texture_for(ctx, &sprite);
+                    painter.image(
+                        tex,
+                        Rect::from_min_max(to_screen(rect.min), to_screen(rect.max)),
+                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                        Color32::from_white_alpha(160),
+                    );
+                }
+            }
+            if let Some(base_sq) = clip.anchor_square {
+                let (tc, tr) = geom::hex_col_row(hex);
+                let target_sq = (tr / 2) * geom::SQUARE_GRID_WIDTH + (tc / 2);
+                let w = geom::SQUARE_GRID_WIDTH as i32;
+                let (bc, br) = (
+                    (base_sq % geom::SQUARE_GRID_WIDTH) as i32,
+                    (base_sq / geom::SQUARE_GRID_WIDTH) as i32,
+                );
+                let (dc, dr) = (
+                    (target_sq % geom::SQUARE_GRID_WIDTH) as i32 - bc,
+                    (target_sq / geom::SQUARE_GRID_WIDTH) as i32 - br,
+                );
+                for &(layer, sq, _) in &clip.tiles {
+                    let nc = (sq % geom::SQUARE_GRID_WIDTH) as i32 + dc;
+                    let nr = (sq / geom::SQUARE_GRID_WIDTH) as i32 + dr;
+                    if (0..w).contains(&nc) && (0..w).contains(&nr) {
+                        let dst = (nr * w + nc) as u32;
+                        let (x, y) = geom::square_to_screen(dst);
+                        let dy = if layer == fo_core::map::TileLayer::Roof {
+                            geom::ROOF_OFFSET_Y
+                        } else {
+                            0
+                        };
+                        let (x, y) = (x as f32, (y + dy) as f32);
+                        let color = if layer == fo_core::map::TileLayer::Roof {
+                            Color32::from_rgb(140, 200, 255)
+                        } else {
+                            Color32::from_rgb(100, 230, 180)
+                        };
+                        outline(
+                            painter,
+                            &[
+                                Pos2::new(x + 40.0, y),
+                                Pos2::new(x + 80.0, y + 18.0),
+                                Pos2::new(x + 40.0, y + 36.0),
+                                Pos2::new(x, y + 18.0),
+                            ],
+                            color,
+                        );
+                    }
+                }
+            }
+            return;
+        }
         match self.edit.tool {
             Tool::Select => {
                 if let Some(d) = &self.edit.drag {

@@ -271,6 +271,96 @@ impl Frm {
             }],
         })
     }
+
+    /// Découpe et projette une image RGBA vue de dessus en une grille `cols × rows` de tuiles isométriques
+    /// Fallout 2 (80×36 px en losange, pixels hors losange transparents, indices statiques `1..=228`).
+    /// `angle_deg` applique une rotation autour du centre de l'image source avant projection.
+    #[allow(clippy::too_many_arguments)]
+    pub fn tiles_from_rgba(
+        width: u16,
+        height: u16,
+        rgba: &[u8],
+        palette: &Palette,
+        cols: u16,
+        rows: u16,
+        angle_deg: f32,
+        dither: bool,
+    ) -> Result<Vec<(u16, u16, Self)>> {
+        const TILE_W: usize = 80;
+        const TILE_H: usize = 36;
+        let (w, h) = (width as usize, height as usize);
+        if w == 0 || h == 0 || rgba.len() != w * h * 4 {
+            return Err(Error::format("image RGBA invalide pour la découpe en tuiles"));
+        }
+        if cols == 0 || rows == 0 {
+            return Err(Error::format("la grille de tuiles doit avoir au moins 1×1"));
+        }
+        let rad = angle_deg.to_radians();
+        let (cos_a, sin_a) = (rad.cos(), rad.sin());
+        let mut out = Vec::with_capacity(cols as usize * rows as usize);
+        let mut tile_rgba = vec![0u8; TILE_W * TILE_H * 4];
+
+        for r in 0..rows {
+            for c in 0..cols {
+                tile_rgba.fill(0);
+                for py in 0..TILE_H {
+                    let dy = (py as f32 + 0.5 - 18.0) / 18.0;
+                    for px in 0..TILE_W {
+                        let dx = (px as f32 + 0.5 - 40.0) / 40.0;
+                        if dx.abs() + dy.abs() > 1.0 {
+                            continue;
+                        }
+                        let lu = 0.5 * (1.0 + dx + dy);
+                        let lv = 0.5 * (1.0 - dx + dy);
+                        let gu = (c as f32 + lu) / cols as f32 - 0.5;
+                        let gv = (r as f32 + lv) / rows as f32 - 0.5;
+                        let su = gu * cos_a - gv * sin_a + 0.5;
+                        let sv = gu * sin_a + gv * cos_a + 0.5;
+                        if !(0.0..=1.0).contains(&su) || !(0.0..=1.0).contains(&sv) {
+                            continue;
+                        }
+                        let sample = sample_rgba_bilinear(w, h, rgba, su, sv);
+                        let off = (py * TILE_W + px) * 4;
+                        tile_rgba[off..off + 4].copy_from_slice(&sample);
+                    }
+                }
+                let frm = Self::from_rgba(
+                    TILE_W as u16,
+                    TILE_H as u16,
+                    &tile_rgba,
+                    palette,
+                    0,
+                    0,
+                    dither,
+                )?;
+                out.push((r, c, frm));
+            }
+        }
+        Ok(out)
+    }
+}
+
+fn sample_rgba_bilinear(w: usize, h: usize, rgba: &[u8], u: f32, v: f32) -> [u8; 4] {
+    let fx = (u * (w.saturating_sub(1)) as f32).clamp(0.0, (w.saturating_sub(1)) as f32);
+    let fy = (v * (h.saturating_sub(1)) as f32).clamp(0.0, (h.saturating_sub(1)) as f32);
+    let x0 = fx.floor() as usize;
+    let y0 = fy.floor() as usize;
+    let x1 = (x0 + 1).min(w - 1);
+    let y1 = (y0 + 1).min(h - 1);
+    let tx = fx - x0 as f32;
+    let ty = fy - y0 as f32;
+    let at = |x: usize, y: usize| -> &[u8] {
+        let i = (y * w + x) * 4;
+        &rgba[i..i + 4]
+    };
+    let (p00, p10, p01, p11) = (at(x0, y0), at(x1, y0), at(x0, y1), at(x1, y1));
+    let mut res = [0u8; 4];
+    for c in 0..4 {
+        let top = p00[c] as f32 * (1.0 - tx) + p10[c] as f32 * tx;
+        let bot = p01[c] as f32 * (1.0 - tx) + p11[c] as f32 * tx;
+        res[c] = (top * (1.0 - ty) + bot * ty).round().clamp(0.0, 255.0) as u8;
+    }
+    res
 }
 
 fn nearest_static_color(palette: &Palette, r: i32, g: i32, b: i32) -> u8 {
@@ -361,5 +451,31 @@ mod tests {
         assert_eq!(back.directions[0].shift_y, -4);
         let px = &back.directions[0].frames[0].pixels;
         assert_eq!(px, &[0, 100, 200, 228]);
+    }
+
+    #[test]
+    fn tiles_from_rgba_builds_isometric_diamond_tiles() {
+        let pal = Palette::grayscale();
+        // Image 16×16 grise uniforme opaque
+        let mut rgba = Vec::with_capacity(16 * 16 * 4);
+        for _ in 0..(16 * 16) {
+            rgba.extend_from_slice(&[140, 140, 140, 255]);
+        }
+        let tiles = Frm::tiles_from_rgba(16, 16, &rgba, &pal, 2, 2, 0.0, false).unwrap();
+        assert_eq!(tiles.len(), 4);
+        for (_, _, frm) in &tiles {
+            let f = &frm.directions[0].frames[0];
+            assert_eq!((f.width, f.height), (80, 36));
+            // Les 4 coins du rectangle 80×36 sont hors du losange → transparents (0)
+            assert_eq!(f.pixels[0], 0);
+            assert_eq!(f.pixels[79], 0);
+            assert_eq!(f.pixels[35 * 80], 0);
+            assert_eq!(f.pixels[35 * 80 + 79], 0);
+            // Le centre (40, 18) est dans le losange → quantifié (~140)
+            assert_eq!(f.pixels[18 * 80 + 40], 140);
+            // Relecture binaire valide
+            let bytes = frm.to_bytes().unwrap();
+            assert!(Frm::parse(&bytes).is_ok());
+        }
     }
 }

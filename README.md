@@ -103,13 +103,16 @@ Référence du compilateur : <https://github.com/sfall-team/sslc>.
 | `check <carte>` | contrôle de la carte (comme « Vérifier la carte ») |
 | `frm <chemin>` | cadence, directions et images d'un FRM |
 | `img2frm <entree.png> -o <sortie.frm>` | convertit un PNG en sprite `.frm` quantifié sur `color.pal` (tramage Floyd-Steinberg) |
+| `img2tiles <entree.png> -o <dossier> [--cols N] [--rows N] [--angle D]` | découpe et projette un PNG en tuiles isométriques Fallout 2 (80×36 `.frm`) |
 | `gvars [filtre]` | variables globales du jeu (`vault13.gam`) |
 | `protos <famille> [filtre]` | liste/exporte les prototypes `.pro` (`item`, `critter`, `scenery`, `wall`, `tile`, `misc`) |
 | `proto-edit <pid> [...]` | modifie chirurgicalement un `.pro` dans `data/proto/` (avec copie `.bak`) |
 | `find-pid <pid>` | recherche toutes les occurrences d'un PID dans toutes les cartes du jeu |
 | `strip-exit-grids <carte> -o <sortie.map>` | retire toutes les grilles de sortie d'une carte |
 | `quests [filtre]` | quêtes du jeu (`quests.txt` + `quests.msg`) |
-| `encounters [filtre]` | tables de rencontres aléatoires (`worldmap.txt`) |
+| `encounters [filtre]` | tables de rencontres aléatoires (`worldmap.txt` + probabilités `Chance:XX%` + `worldmap.msg`) |
+| `holodisks [filtre]` | holodisques du Pip-Boy (`holodisk.txt` + `pipboy.msg`) |
+| `karma` | titres de karma (`editor.msg`) et réputations (`karmavar.txt`) |
 | `party` / `endings` | membres du groupe (`party.txt`), fins du jeu (`endgame.txt`) et écrans de mort (`enddeath.txt`) |
 | `save <slot\|SAVE.DAT>` | inspecte une sauvegarde Fallout 1/2 (personnage, date, carte, `.sav`) sans dossier de jeu |
 | `ssl <fichier.ssl> [-I dossier] [-p proc] [--gvar N]` | analyse statique d'une source SSL (ne demande pas le jeu) |
@@ -135,4 +138,4 @@ dans `fallout2.cfg`. Menu Affichage → « Animer la palette ». `fomap render -
 
 ## Pistes suivantes
 
-`for`/`switch` reconstruits dans le décompilateur ; son d'ambiance (`.acm`) ; vue côte à côte bidirectionnelle ; voir `TODO.md`.
+Son d'ambiance (`.acm`) ; voir `TODO.md`.

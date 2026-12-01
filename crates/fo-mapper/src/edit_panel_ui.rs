@@ -57,7 +57,19 @@ impl MapperApp {
             Tool::Spatial => self.spatial_panel(ui),
             Tool::Measure => self.measure_panel(ui),
             Tool::Blocker => {
-                use crate::edit_ui::BlockerMode;
+                use crate::edit_ui::{BlockerKind, BlockerMode};
+                ui.horizontal(|ui| {
+                    ui.selectable_value(
+                        &mut self.edit.blocker_kind,
+                        BlockerKind::Scroll,
+                        crate::i18n::t("Défilement"),
+                    );
+                    ui.selectable_value(
+                        &mut self.edit.blocker_kind,
+                        BlockerKind::Wall,
+                        crate::i18n::t("Passage (mur)"),
+                    );
+                });
                 ui.horizontal(|ui| {
                     ui.selectable_value(
                         &mut self.edit.blocker_mode,
@@ -76,9 +88,9 @@ impl MapperApp {
                     );
                 });
                 let hint = match self.edit.blocker_mode {
-                    BlockerMode::Rect => "Glissez un rectangle sur la carte : des bloqueurs de défilement sont posés sur son contour.",
-                    BlockerMode::Brush => "Cliquez ou glissez pour poser des bloqueurs de défilement sur les hexagones.",
-                    BlockerMode::Erase => "Cliquez ou glissez pour retirer les bloqueurs de défilement.",
+                    BlockerMode::Rect => "Glissez un rectangle sur la carte : des bloqueurs sont posés sur son contour.",
+                    BlockerMode::Brush => "Cliquez ou glissez pour poser des bloqueurs sur les hexagones.",
+                    BlockerMode::Erase => "Cliquez ou glissez pour retirer les bloqueurs.",
                 };
                 ui.label(crate::i18n::t(hint));
             }

@@ -11,6 +11,8 @@ pub const FIRST_EXIT_PROTO: u32 = 0x0500_0010;
 pub const EXIT_DIRECTIONS: usize = 8;
 /// Prototype « Scroll Blocker » : le moteur le reconnaît à ce PID exact (`obj->pid == 0x500000C`).
 pub const SCROLL_BLOCKER_PID: u32 = 0x0500_000C;
+/// Prototype « Wall Blocker » (bloqueur de passage invisible standard de Fallout 2, mur n° 618).
+pub const WALL_BLOCKER_PID: u32 = 0x0300_026A;
 /// Destination spéciale : carte du monde / plan de ville.
 pub const WORLD_MAP_EXIT: i32 = -2;
 pub const TOWN_MAP_EXIT: i32 = -1;
@@ -114,6 +116,10 @@ impl MapObject {
 
     pub fn is_scroll_blocker(&self) -> bool {
         self.pid() == SCROLL_BLOCKER_PID
+    }
+
+    pub fn is_wall_blocker(&self) -> bool {
+        self.pid() == WALL_BLOCKER_PID
     }
 
     /// Direction d'une sortie de carte.
