@@ -1,0 +1,621 @@
+//! Inspection des fichiers de données du jeu (GVAR, prototypes, quêtes, rencontres, holodisques, karma, groupe, fins, sauvegardes).
+
+use super::{parse_pid, print};
+use anyhow::{Context, Result, bail};
+use fo_core::{GameData, ObjectType};
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+/// Variables globales du jeu (`data/vault13.gam`) : numéro, nom, valeur initiale.
+pub fn gvars(game: &Arc<GameData>, filter: Option<&str>, as_json: bool) -> Result<()> {
+    let bytes = game
+        .read("data/vault13.gam")
+        .or_else(|_| game.read("data/VAULT13.GAM"))
+        .context("vault13.gam introuvable")?;
+    let text: String = bytes.iter().map(|&b| b as char).collect();
+    let mut vars: Vec<Value> = Vec::new();
+    let mut in_globals = false;
+    for line in text.lines() {
+        let l = line.trim();
+        if l.starts_with("GAME_GLOBAL_VARS") {
+            in_globals = true;
+            continue;
+        }
+        if l.starts_with("MAP_GLOBAL_VARS") {
+            in_globals = false;
+        }
+        if !in_globals {
+            continue;
+        }
+        if let Some((name, rest)) = l.split_once(":=") {
+            let value = rest.split([';', '/']).next().unwrap_or("").trim();
+            let comment = rest.split("//").nth(1).map(str::trim).unwrap_or("");
+            vars.push(json!({"numéro": vars.len(), "nom": name.trim(), "valeur": value, "commentaire": comment}));
+        }
+    }
+    let needle = filter.map(str::to_lowercase);
+    vars.retain(|v| {
+        needle.as_ref().is_none_or(|n| {
+            v["nom"]
+                .as_str()
+                .unwrap_or("")
+                .to_lowercase()
+                .contains(n.as_str())
+                || v["commentaire"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_lowercase()
+                    .contains(n.as_str())
+        })
+    });
+    print(&json!(vars), as_json, || {
+        for v in &vars {
+            println!(
+                "{:>4}  {:<28} = {:<6} {}",
+                v["numéro"],
+                v["nom"].as_str().unwrap_or(""),
+                v["valeur"].as_str().unwrap_or(""),
+                v["commentaire"].as_str().unwrap_or("")
+            );
+        }
+        println!("{} variable(s)", vars.len());
+    })
+}
+
+fn parse_object_type(kind: &str) -> Result<ObjectType> {
+    match kind.to_ascii_lowercase().as_str() {
+        "item" | "items" | "objet" | "objets" => Ok(ObjectType::Item),
+        "critter" | "critters" | "creature" | "créature" | "créatures" => Ok(ObjectType::Critter),
+        "scenery" | "decor" | "décor" | "décors" => Ok(ObjectType::Scenery),
+        "wall" | "walls" | "mur" | "murs" => Ok(ObjectType::Wall),
+        "tile" | "tiles" | "tuile" | "tuiles" => Ok(ObjectType::Tile),
+        "misc" | "divers" => Ok(ObjectType::Misc),
+        _ => bail!(
+            "famille inconnue : {kind} (attendu : item, critter, scenery, wall, tile, misc)"
+        ),
+    }
+}
+
+/// Liste / exporte les prototypes (`.pro`) d'une famille, avec filtre optionnel sur le nom, le fichier ou le PID.
+pub fn protos(
+    game: &Arc<GameData>,
+    kind: &str,
+    filter: Option<&str>,
+    as_json: bool,
+) -> Result<()> {
+    let ty = parse_object_type(kind)?;
+    let needle = filter.map(str::to_lowercase);
+    let mut rows: Vec<Value> = Vec::new();
+    for p in game.proto_catalog(ty) {
+        let pid_hex = format!("{:08X}", p.pid);
+        if let Some(n) = &needle {
+            let matches = p.name.to_lowercase().contains(n.as_str())
+                || p.file.to_lowercase().contains(n.as_str())
+                || pid_hex.to_lowercase().contains(n.as_str());
+            if !matches {
+                continue;
+            }
+        }
+        let mut entry = json!({
+            "pid": pid_hex,
+            "fichier": p.file,
+            "nom": p.name,
+            "fid": format!("{:08X}", p.info.fid),
+            "sous_type": p.info.subtype,
+            "drapeaux": format!("{:08X}", p.info.flags),
+            "script": p.info.script_id,
+        });
+        if let Some(c) = &p.info.critter {
+            entry["créature"] = json!({
+                "pv": c.hit_points,
+                "pa": c.action_points,
+                "ia": c.ai_packet,
+                "équipe": c.team,
+            });
+        }
+        rows.push(entry);
+    }
+    print(&json!({"famille": ty.label(), "prototypes": rows}), as_json, || {
+        for r in &rows {
+            println!(
+                "{}  {:<16} {}",
+                r["pid"].as_str().unwrap_or(""),
+                r["fichier"].as_str().unwrap_or(""),
+                r["nom"].as_str().unwrap_or("")
+            );
+        }
+        println!("{} prototype(s) ({})", rows.len(), ty.label());
+    })
+}
+
+/// Quêtes du jeu (`data/quests.txt` + `text/<lang>/game/quests.msg`).
+pub fn quests(game: &Arc<GameData>, filter: Option<&str>, as_json: bool) -> Result<()> {
+    let bytes = game
+        .read("data/quests.txt")
+        .or_else(|_| game.read("data/QUESTS.TXT"))
+        .context("data/quests.txt introuvable")?;
+    let text: String = bytes.iter().map(|&b| b as char).collect();
+    let msg = game.messages("game/quests.msg");
+    let needle = filter.map(str::to_lowercase);
+    let mut rows = Vec::new();
+    for line in text.lines() {
+        let clean = line.split(['#', ';']).next().unwrap_or("").trim();
+        if clean.is_empty() {
+            continue;
+        }
+        let cols: Vec<&str> = clean.split(',').map(str::trim).collect();
+        if cols.len() < 5 {
+            continue;
+        }
+        let (Ok(loc), Ok(desc_id), Ok(gvar), Ok(display), Ok(complete)) = (
+            cols[0].parse::<i32>(),
+            cols[1].parse::<i32>(),
+            cols[2].parse::<i32>(),
+            cols[3].parse::<i32>(),
+            cols[4].parse::<i32>(),
+        ) else {
+            continue;
+        };
+        let title = msg
+            .as_ref()
+            .and_then(|m| m.get(desc_id))
+            .map(|e| e.text.clone())
+            .unwrap_or_default();
+        if let Some(n) = &needle
+            && !title.to_lowercase().contains(n.as_str())
+            && !gvar.to_string().contains(n.as_str())
+        {
+            continue;
+        }
+        rows.push(json!({
+            "lieu": loc,
+            "message": desc_id,
+            "gvar": gvar,
+            "seuil_affichage": display,
+            "seuil_terminé": complete,
+            "texte": title,
+        }));
+    }
+    print(&json!({ "quêtes": rows }), as_json, || {
+        for q in &rows {
+            println!(
+                "lieu {:>2}  GVAR {:>4} ({}→{})  {}",
+                q["lieu"],
+                q["gvar"],
+                q["seuil_affichage"],
+                q["seuil_terminé"],
+                q["texte"].as_str().unwrap_or("")
+            );
+        }
+        println!("{} quête(s)", rows.len());
+    })
+}
+
+/// Extrait la valeur numérique d'un champ `clé:valeur` (ex. `Chance:15%` ou `Msg:3001`) dans une définition de rencontre.
+fn extract_enc_field(def: &str, field: &str) -> Option<i32> {
+    let lower = def.to_ascii_lowercase();
+    let needle = format!("{}:", field.to_ascii_lowercase());
+    let pos = lower.find(&needle)?;
+    let rest = def[pos + needle.len()..].trim_start();
+    let digits: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '-')
+        .collect();
+    digits.parse::<i32>().ok()
+}
+
+/// Tables de rencontres aléatoires de `data/worldmap.txt` (avec probabilités `Chance:XX%` et textes `worldmap.msg`).
+pub fn encounters_data(game: &Arc<GameData>, filter: Option<&str>) -> Result<Value> {
+    let text = game
+        .read_data_text("data/worldmap.txt")
+        .context("data/worldmap.txt introuvable")?;
+    let doc = fo_core::ini_doc::IniDoc::parse(&text);
+    let wmsg = game.messages("game/worldmap.msg");
+    let needle = filter.map(str::to_lowercase);
+    let mut tables = Vec::new();
+    for sec in &doc.sections {
+        if !sec
+            .name
+            .to_ascii_lowercase()
+            .starts_with("encounter table ")
+        {
+            continue;
+        }
+        let lookup = sec.get("lookup_name").unwrap_or_default();
+        let maps = sec.get("maps").unwrap_or_default();
+        let mut raw_entries = Vec::new();
+        let mut total_chance: u32 = 0;
+        for key in sec.keys() {
+            if !key.to_ascii_lowercase().starts_with("enc_") {
+                continue;
+            }
+            if let Some(val) = sec.get(&key) {
+                let chance = extract_enc_field(&val, "chance")
+                    .filter(|&c| c >= 0)
+                    .map(|c| c as u32);
+                if let Some(c) = chance {
+                    total_chance = total_chance.saturating_add(c);
+                }
+                let msg_text = extract_enc_field(&val, "msg")
+                    .and_then(|id| wmsg.as_ref()?.get(id))
+                    .map(|e| e.text.clone());
+                raw_entries.push((key, val, chance, msg_text));
+            }
+        }
+        let entries: Vec<Value> = raw_entries
+            .into_iter()
+            .map(|(key, val, chance, msg_text)| {
+                let pct = chance.and_then(|c| {
+                    (total_chance > 0)
+                        .then(|| (c as f64 * 1000.0 / total_chance as f64).round() / 10.0)
+                });
+                json!({
+                    "clé": key,
+                    "définition": val,
+                    "chance": chance,
+                    "probabilité_pct": pct,
+                    "texte": msg_text,
+                })
+            })
+            .collect();
+        if let Some(n) = &needle {
+            let matches_head = sec.name.to_lowercase().contains(n.as_str())
+                || lookup.to_lowercase().contains(n.as_str())
+                || maps.to_lowercase().contains(n.as_str());
+            let matches_entry = entries.iter().any(|e| {
+                e["définition"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_lowercase()
+                    .contains(n.as_str())
+                    || e["texte"]
+                        .as_str()
+                        .unwrap_or("")
+                        .to_lowercase()
+                        .contains(n.as_str())
+            });
+            if !matches_head && !matches_entry {
+                continue;
+            }
+        }
+        tables.push(json!({
+            "table": sec.name,
+            "nom": lookup,
+            "cartes": maps,
+            "total_chance": total_chance,
+            "rencontres": entries,
+        }));
+    }
+    Ok(json!({ "tables": tables }))
+}
+
+pub fn encounters(game: &Arc<GameData>, filter: Option<&str>, as_json: bool) -> Result<()> {
+    let v = encounters_data(game, filter)?;
+    print(&v, as_json, || {
+        let tables = v["tables"].as_array();
+        for t in tables.into_iter().flatten() {
+            let encs = t["rencontres"].as_array();
+            let count = encs.map_or(0, Vec::len);
+            let total = t["total_chance"].as_u64().unwrap_or(0);
+            println!(
+                "{} — {} ({} rencontres, total {}%) [{}]",
+                t["table"].as_str().unwrap_or(""),
+                t["nom"].as_str().unwrap_or(""),
+                count,
+                total,
+                t["cartes"].as_str().unwrap_or("")
+            );
+            if filter.is_some() {
+                for e in encs.into_iter().flatten() {
+                    let pct = e["probabilité_pct"]
+                        .as_f64()
+                        .map(|p| format!("{p:>5.1}%"))
+                        .unwrap_or_else(|| "    - ".to_string());
+                    let txt = e["texte"]
+                        .as_str()
+                        .map(|s| format!(" — {s}"))
+                        .unwrap_or_default();
+                    println!(
+                        "  {}  {}: {}{}",
+                        pct,
+                        e["clé"].as_str().unwrap_or(""),
+                        e["définition"].as_str().unwrap_or(""),
+                        txt
+                    );
+                }
+            }
+        }
+        println!("{} table(s)", tables.map_or(0, Vec::len));
+    })
+}
+
+/// Holodisques du Pip-Boy (`data/holodisk.txt` + `text/<lang>/game/pipboy.msg`).
+pub fn holodisks_data(game: &Arc<GameData>, filter: Option<&str>) -> Result<Value> {
+    let text = game
+        .read_data_text("data/holodisk.txt")
+        .context("data/holodisk.txt introuvable")?;
+    let doc = fo_core::ini_doc::IniDoc::parse(&text);
+    let pip = game.messages("game/pipboy.msg");
+    let needle = filter.map(str::to_lowercase);
+    let mut rows = Vec::new();
+    for sec in &doc.sections {
+        let gvar = sec
+            .get("GVAR")
+            .or_else(|| sec.get("gvar"))
+            .unwrap_or_default();
+        let name_id = sec
+            .get("Name")
+            .or_else(|| sec.get("name"))
+            .and_then(|s| s.trim().parse::<i32>().ok());
+        let desc_id = sec
+            .get("Description")
+            .or_else(|| sec.get("description"))
+            .and_then(|s| s.trim().parse::<i32>().ok());
+        let title = name_id
+            .and_then(|id| pip.as_ref()?.get(id))
+            .map(|e| e.text.clone())
+            .unwrap_or_default();
+        let excerpt = desc_id
+            .and_then(|id| pip.as_ref()?.get(id))
+            .map(|e| e.text.lines().next().unwrap_or("").to_string())
+            .unwrap_or_default();
+        if let Some(n) = &needle
+            && !sec.name.to_lowercase().contains(n.as_str())
+            && !gvar.to_lowercase().contains(n.as_str())
+            && !title.to_lowercase().contains(n.as_str())
+            && !excerpt.to_lowercase().contains(n.as_str())
+        {
+            continue;
+        }
+        rows.push(json!({
+            "section": sec.name,
+            "gvar": gvar,
+            "message_nom": name_id,
+            "message_texte": desc_id,
+            "titre": title,
+            "extrait": excerpt,
+        }));
+    }
+    Ok(json!({ "holodisques": rows }))
+}
+
+pub fn holodisks(game: &Arc<GameData>, filter: Option<&str>, as_json: bool) -> Result<()> {
+    let v = holodisks_data(game, filter)?;
+    print(&v, as_json, || {
+        let rows = v["holodisques"].as_array();
+        for h in rows.into_iter().flatten() {
+            println!(
+                "{:<18} GVAR {:<6} {}",
+                h["section"].as_str().unwrap_or(""),
+                h["gvar"].as_str().unwrap_or("-"),
+                h["titre"].as_str().unwrap_or("")
+            );
+        }
+        println!("{} holodisque(s)", rows.map_or(0, Vec::len));
+    })
+}
+
+/// Titres de karma (`game/editor.msg` 6000..=6008) et réputations (`data/karmavar.txt`).
+pub fn karma_data(game: &Arc<GameData>) -> Result<Value> {
+    const THRESHOLDS: [(i32, &str); 9] = [
+        (6000, ">= 1000"),
+        (6001, "750..999"),
+        (6002, "500..749"),
+        (6003, "250..499"),
+        (6004, "-249..249"),
+        (6005, "-499..-250"),
+        (6006, "-749..-500"),
+        (6007, "-999..-750"),
+        (6008, "<= -1000"),
+    ];
+    let editor = game.messages("game/editor.msg");
+    let mut titles = Vec::new();
+    if let Some(msg) = &editor {
+        for (id, range) in THRESHOLDS {
+            if let Some(e) = msg.get(id) {
+                titles.push(json!({
+                    "message": id,
+                    "plage": range,
+                    "titre": e.text,
+                }));
+            }
+        }
+    }
+    let mut reputations = Vec::new();
+    if let Some(text) = game.read_data_text("data/karmavar.txt") {
+        let doc = fo_core::ini_doc::IniDoc::parse(&text);
+        for sec in &doc.sections {
+            let gvar = sec
+                .get("GVAR")
+                .or_else(|| sec.get("gvar"))
+                .unwrap_or_default();
+            let name_id = sec
+                .get("Name")
+                .or_else(|| sec.get("name"))
+                .and_then(|s| s.trim().parse::<i32>().ok());
+            let desc_id = sec
+                .get("Description")
+                .or_else(|| sec.get("description"))
+                .and_then(|s| s.trim().parse::<i32>().ok());
+            let title = name_id
+                .and_then(|id| editor.as_ref()?.get(id))
+                .map(|e| e.text.clone())
+                .unwrap_or_default();
+            reputations.push(json!({
+                "section": sec.name,
+                "gvar": gvar,
+                "message_nom": name_id,
+                "message_description": desc_id,
+                "titre": title,
+            }));
+        }
+    }
+    if titles.is_empty() && reputations.is_empty() {
+        bail!("ni game/editor.msg (6000..6008) ni data/karmavar.txt n'ont été trouvés");
+    }
+    Ok(json!({ "titres": titles, "réputations": reputations }))
+}
+
+pub fn karma(game: &Arc<GameData>, as_json: bool) -> Result<()> {
+    let v = karma_data(game)?;
+    print(&v, as_json, || {
+        if let Some(titles) = v["titres"].as_array()
+            && !titles.is_empty()
+        {
+            println!("Titres de karma ({}) :", titles.len());
+            for t in titles {
+                println!(
+                    "  {:<12} {}",
+                    t["plage"].as_str().unwrap_or(""),
+                    t["titre"].as_str().unwrap_or("")
+                );
+            }
+        }
+        if let Some(reputations) = v["réputations"].as_array()
+            && !reputations.is_empty()
+        {
+            println!("Réputations ({}) :", reputations.len());
+            for r in reputations {
+                println!(
+                    "  {:<24} GVAR {:<6} {}",
+                    r["section"].as_str().unwrap_or(""),
+                    r["gvar"].as_str().unwrap_or("-"),
+                    r["titre"].as_str().unwrap_or("")
+                );
+            }
+        }
+    })
+}
+
+/// Membres potentiels du groupe (`data/party.txt`).
+pub fn party(game: &Arc<GameData>, as_json: bool) -> Result<()> {
+    let text = game
+        .read_data_text("data/party.txt")
+        .context("data/party.txt introuvable")?;
+    let doc = fo_core::ini_doc::IniDoc::parse(&text);
+    let mut members = Vec::new();
+    for sec in &doc.sections {
+        let pid_str = sec.get("party_member_pid").unwrap_or_default();
+        let pid = pid_str.trim().parse::<u32>().ok();
+        let name = pid
+            .and_then(|p| game.proto_entry(p))
+            .map(|e| if e.name.is_empty() { e.file } else { e.name })
+            .unwrap_or_default();
+        members.push(json!({
+            "section": sec.name,
+            "pid": pid.map(|p| format!("{p:08X}")),
+            "nom": name,
+            "arme_préférée": sec.get("best_weapon").unwrap_or_default(),
+            "zone_attaque": sec.get("area_attack_mode").unwrap_or_default(),
+            "niveau_tous_les": sec.get("level_up_every").unwrap_or_default(),
+        }));
+    }
+    print(&json!({ "groupe": members }), as_json, || {
+        for m in &members {
+            println!(
+                "{:<28} {:<10} {}",
+                m["section"].as_str().unwrap_or(""),
+                m["pid"].as_str().unwrap_or("-"),
+                m["nom"].as_str().unwrap_or("")
+            );
+        }
+        println!("{} membre(s)", members.len());
+    })
+}
+
+/// Fins du jeu (`data/endgame.txt`) et écrans de mort (`data/enddeath.txt`).
+pub fn endings(game: &Arc<GameData>, as_json: bool) -> Result<()> {
+    let parse_lines = |path: &str| -> Vec<Value> {
+        let Some(text) = game.read_data_text(path) else {
+            return Vec::new();
+        };
+        text.lines()
+            .filter_map(|line| {
+                let clean = line.split(['#', ';']).next().unwrap_or("").trim();
+                if clean.is_empty() {
+                    return None;
+                }
+                let cols: Vec<&str> = clean.split(',').map(str::trim).collect();
+                Some(json!({
+                    "gvar": cols.first().copied().unwrap_or(""),
+                    "valeur": cols.get(1).copied().unwrap_or(""),
+                    "image": cols.get(2).copied().unwrap_or(""),
+                    "narration": cols.get(3).copied().unwrap_or(""),
+                    "brut": clean,
+                }))
+            })
+            .collect()
+    };
+    let endgame = parse_lines("data/endgame.txt");
+    let enddeath = parse_lines("data/enddeath.txt");
+    let v = json!({
+        "fins": endgame,
+        "morts": enddeath,
+    });
+    print(&v, as_json, || {
+        println!(
+            "{} fin(s) (endgame.txt), {} écran(s) de mort (enddeath.txt)",
+            endgame.len(),
+            enddeath.len()
+        );
+        for e in endgame.iter().take(25) {
+            println!("  fin  : {}", e["brut"].as_str().unwrap_or(""));
+        }
+        for e in enddeath.iter().take(15) {
+            println!("  mort : {}", e["brut"].as_str().unwrap_or(""));
+        }
+    })
+}
+
+/// Inspecte une sauvegarde Fallout 1/2 (fichier `SAVE.DAT` ou dossier `SLOT01/`).
+pub fn inspect_save_data(path: &std::path::Path) -> Result<Value> {
+    let (h, maps) = fo_core::save::SaveHeader::open(path)?;
+    Ok(json!({
+        "personnage": h.character_name,
+        "description": h.description,
+        "version": format!("{}.{}{}", h.version_major, h.version_minor, h.release),
+        "date_fichier": format!("{:04}-{:02}-{:02}", h.file_date.0, h.file_date.1, h.file_date.2),
+        "date_jeu": format!("{:04}-{:02}-{:02}", h.game_date.0, h.game_date.1, h.game_date.2),
+        "ticks": h.game_time_ticks,
+        "carte": h.map_name,
+        "numéro_carte": h.map_number,
+        "élévation": h.map_elevation,
+        "cartes_sauvegardées": maps,
+    }))
+}
+
+pub fn inspect_save(path: &std::path::Path, as_json: bool) -> Result<()> {
+    let v = inspect_save_data(path)?;
+    print(&v, as_json, || {
+        println!(
+            "{} — {} (v{})",
+            v["personnage"].as_str().unwrap_or(""),
+            v["description"].as_str().unwrap_or(""),
+            v["version"].as_str().unwrap_or("")
+        );
+        println!(
+            "carte : {} (n° {}, élév. {})  date jeu : {}",
+            v["carte"].as_str().unwrap_or(""),
+            v["numéro_carte"],
+            v["élévation"],
+            v["date_jeu"].as_str().unwrap_or("")
+        );
+        if let Some(arr) = v["cartes_sauvegardées"].as_array()
+            && !arr.is_empty()
+        {
+            println!("{} carte(s) .sav dans ce slot", arr.len());
+        }
+    })
+}
+
+/// Modifie chirurgicalement un prototype `.pro` et l'enregistre dans `data/proto/...` (avec copie `.bak`).
+pub fn proto_edit(
+    game: &Arc<GameData>,
+    raw_pid: &str,
+    patch: &fo_core::formats::ProtoPatch,
+) -> Result<()> {
+    let pid = parse_pid(raw_pid)?;
+    let target = game.save_proto_patch(pid, patch)?;
+    println!("Prototype {pid:08X} enregistré → {}", target.display());
+    Ok(())
+}

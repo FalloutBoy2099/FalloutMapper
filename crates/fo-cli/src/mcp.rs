@@ -43,13 +43,12 @@ pub fn serve(game: Option<Arc<GameData>>) -> Result<()> {
 }
 
 pub fn handle_request(game: Option<&Arc<GameData>>, req: &Value) -> Option<Value> {
-    let id = req.get("id").cloned();
     let method = req.get("method").and_then(Value::as_str).unwrap_or("");
     // Les notifications (sans id) ne reçoivent pas de réponse.
-    if id.is_none() || method.starts_with("notifications/") {
+    let id = req.get("id").cloned()?;
+    if method.starts_with("notifications/") {
         return None;
     }
-    let id = id.unwrap();
     let result = match method {
         "initialize" => Ok(json!({
             "protocolVersion": PROTOCOL_VERSION,

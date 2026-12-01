@@ -114,8 +114,9 @@ pub(super) fn add_decor(
                         hex_of(a.1 as i32, a.2 as i32 + off as i32)
                     }
                 };
-                let first = d.walls.first().unwrap();
-                let last = d.walls.last().unwrap();
+                let (Some(first), Some(last)) = (d.walls.first(), d.walls.last()) else {
+                    continue;
+                };
                 let (Some(start), Some(end)) = (at(first.0), at(last.0)) else {
                     continue;
                 };
@@ -153,8 +154,11 @@ pub(super) fn add_decor(
             let (_, index, hex) = candidates[i];
             let d = &model.doorways[index].0;
             let (c, r) = geom::hex_col_row(hex);
-            let start = d.walls.first().unwrap().0 as i32;
-            let end = d.walls.last().unwrap().0 as i32;
+            let (Some(first_w), Some(last_w)) = (d.walls.first(), d.walls.last()) else {
+                continue;
+            };
+            let start = first_w.0 as i32;
+            let end = last_w.0 as i32;
             plan.walls.retain(|&(h, _)| {
                 let (hc, hr) = geom::hex_col_row(h);
                 let off = if d.axis == Axis::Col {

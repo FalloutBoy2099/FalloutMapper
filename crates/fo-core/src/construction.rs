@@ -117,15 +117,17 @@ pub fn reshape(map: &Map, shell: &Shell, plan: &crate::room::RoomPlan) -> Result
                 && o.tile() >= 0
                 && shell.contains(o.tile() as u32))
     });
-    let c0 = plan
+    let (c0, c1, r0, r1) = plan
         .hexes
         .iter()
-        .map(|h| h % 200)
-        .min()
+        .fold(None::<(u32, u32, u32, u32)>, |acc, &h| {
+            let (c, r) = (h % 200, h / 200);
+            Some(match acc {
+                None => (c, c, r, r),
+                Some((c0, c1, r0, r1)) => (c0.min(c), c1.max(c), r0.min(r), r1.max(r)),
+            })
+        })
         .ok_or("Empreinte vide")?;
-    let c1 = plan.hexes.iter().map(|h| h % 200).max().unwrap();
-    let r0 = plan.hexes.iter().map(|h| h / 200).min().unwrap();
-    let r1 = plan.hexes.iter().map(|h| h / 200).max().unwrap();
     if c1 - c0 < 2 || r1 - r0 < 2 || plan.hexes.iter().any(|&h| h >= geom::HEX_COUNT) {
         return Err("Les dimensions du nouveau bâtiment sont invalides.".into());
     }
