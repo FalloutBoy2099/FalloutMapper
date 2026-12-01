@@ -7,7 +7,7 @@ use crate::app::*;
 
 impl MapperApp {
     /// Panneau de droite en mode carte. Renvoie le script à ouvrir si l'utilisateur le demande.
-    pub(crate) fn inspector(&self, ui: &mut egui::Ui) -> Option<String> {
+    pub(crate) fn inspector(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> Option<String> {
         let Some(cur) = &self.current else {
             ui.label(crate::i18n::t("Aucune carte."));
             return None;
@@ -89,21 +89,92 @@ impl MapperApp {
                 crate::i18n::t("case(s) sélectionnés : voir le panneau d'édition.")
             ));
         }
-        let Some(obj) = self.selection.primary().and_then(|r| self.object(r)) else {
+        let Some(obj) = self.selection.primary().and_then(|r| self.object(r)).cloned() else {
             ui.label(crate::i18n::t("Cliquez sur un objet."));
             return None;
         };
-        self.object_details(ui, obj);
-        let game = self.game.as_ref()?;
-        let entry = cur.map.find_script(obj.script_id())?;
-        let file = game.data.script_file(entry.list_index().max(0) as usize)?;
+        self.object_details(ui, &obj);
+        let pid = obj.pid();
+        let script_file = self.game.as_ref().and_then(|game| {
+            let entry = self.current.as_ref()?.map.find_script(obj.script_id())?;
+            game.data.script_file(entry.list_index().max(0) as usize)
+        });
         ui.separator();
-        let open = ui
-            .button(format!("{} {file}", crate::i18n::t("Voir le script")))
-            .clicked();
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(self.game.is_some(), egui::Button::new("Exemples dans le jeu"))
+                .on_hover_text("Recherche toutes les cartes du jeu qui utilisent ce prototype (PID)")
+                .clicked()
+            {
+                self.find_pid_examples(pid);
+            }
+            if let Some(file) = &script_file
+                && ui
+                    .button(format!("{} {file}", crate::i18n::t("Voir le script")))
+                    .clicked()
+            {
+                self.open_script_request = Some(file.clone());
+            }
+        });
+        let mut jump_to: Option<String> = None;
+        if let Some(ex) = &self.pid_examples
+            && ex.pid == pid
+        {
+            ui.add_space(4.0);
+            if ex.hits.is_empty() {
+                ui.weak("Aucune occurrence dans les cartes du jeu.");
+            } else {
+                ui.weak(format!("Présent dans {} carte(s) :", ex.hits.len()));
+                for (map_file, count, elev, hex) in ex.hits.iter().take(20) {
+                    if ui
+                        .small_button(format!("{map_file} (×{count}, élév. {elev}, hex {hex})"))
+                        .clicked()
+                    {
+                        jump_to = Some(map_file.clone());
+                    }
+                }
+            }
+        }
+        if let Some(map_file) = jump_to {
+            self.load_map(&map_file, ctx);
+        }
         // De la marge sous le dernier bouton : il ne doit pas toucher le bord du panneau.
         ui.add_space(16.0);
-        open.then_some(file)
+        self.open_script_request.take()
+    }
+
+    fn find_pid_examples(&mut self, pid: u32) {
+        let Some(g) = &self.game else { return };
+        let mut hits = Vec::new();
+        for entry in &g.maps {
+            let Ok(bytes) = g.data.read_map_bytes(&entry.file) else {
+                continue;
+            };
+            let Ok(map) = fo_core::read_map(&bytes, &*g.data) else {
+                continue;
+            };
+            let mut count = 0usize;
+            let mut first: Option<(usize, u32)> = None;
+            for (elev, objs) in map.objects.iter().enumerate() {
+                for o in objs {
+                    if o.pid() == pid {
+                        count += 1;
+                        if first.is_none() && o.tile() >= 0 {
+                            first = Some((elev, o.tile() as u32));
+                        }
+                    }
+                }
+            }
+            if let Some((elev, hex)) = first {
+                hits.push((entry.file.clone(), count, elev, hex));
+            }
+        }
+        hits.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        self.status = format!(
+            "PID {pid:08X} : trouvé dans {} carte(s) du jeu",
+            hits.len()
+        );
+        self.pid_examples = Some(PidExamples { pid, hits });
     }
 
     /// Nom du prototype dans la langue du jeu (`pro_*.msg`), si le prototype existe et porte un nom.

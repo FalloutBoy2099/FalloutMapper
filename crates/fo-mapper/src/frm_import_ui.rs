@@ -190,6 +190,7 @@ impl MapperApp {
         let mut open = self.frm_import.open;
         let mut do_preview = false;
         let mut do_save = false;
+        let mut do_deploy = false;
         egui::Window::new(t("Image → FRM…"))
             .open(&mut open)
             .resizable(true)
@@ -289,6 +290,19 @@ impl MapperApp {
                     {
                         do_save = true;
                     }
+                    if self.frm_import.mode == FrmImportMode::Tiles
+                        && ui
+                            .add_enabled(
+                                self.game.is_some() && !self.frm_import.input.trim().is_empty(),
+                                egui::Button::new("Déployer dans le mod + tampon"),
+                            )
+                            .on_hover_text(
+                                "Écrit les .frm dans data/art/tiles/, met à jour tiles.lst (avec .bak) et crée un tampon prêt à poser",
+                            )
+                            .clicked()
+                    {
+                        do_deploy = true;
+                    }
                 });
                 if let Some(tex) = &self.frm_import.preview {
                     ui.separator();
@@ -308,7 +322,7 @@ impl MapperApp {
             });
         self.frm_import.open = open;
 
-        if do_preview || do_save {
+        if do_preview || do_save || do_deploy {
             match self.frm_import.mode {
                 FrmImportMode::Sprite => match self.build_frm_from_state() {
                     Ok((frm, palette)) => {
@@ -377,7 +391,15 @@ impl MapperApp {
                             TextureOptions::NEAREST,
                         ));
                         self.frm_import.preview_dims = (pw, ph);
-                        if do_save {
+                        if do_deploy {
+                            match self.deploy_tiles_to_mod(&tiles) {
+                                Ok(msg) => {
+                                    self.frm_import.message = Some(msg.clone());
+                                    self.status = msg;
+                                }
+                                Err(e) => self.frm_import.message = Some(format!("Erreur : {e}")),
+                            }
+                        } else if do_save {
                             let out_dir = Path::new(self.frm_import.output.trim());
                             let prefix = self.frm_import.prefix.trim();
                             let prefix = if prefix.is_empty() { "tile" } else { prefix };
@@ -415,5 +437,87 @@ impl MapperApp {
                 },
             }
         }
+    }
+
+    /// Déploie les tuiles 80×36 dans `<master_patches>/art/tiles/`, met à jour `tiles.lst` (avec `.bak`)
+    /// et crée un tampon prêt à poser dans la bibliothèque de motifs.
+    fn deploy_tiles_to_mod(&mut self, tiles: &[(u16, u16, Frm)]) -> Result<String, String> {
+        let g = self
+            .game
+            .as_ref()
+            .ok_or_else(|| "aucun dossier de jeu ouvert".to_string())?;
+        let prefix = self.frm_import.prefix.trim();
+        let prefix = if prefix.is_empty() { "tile" } else { prefix };
+        let tiles_dir = g
+            .data
+            .root
+            .join(&g.data.config.master_patches)
+            .join("art/tiles");
+        std::fs::create_dir_all(&tiles_dir).map_err(|e| e.to_string())?;
+
+        // Lire la liste actuelle des tuiles (depuis VFS ou disque) pour préserver tous les indices existants.
+        let mut list: Vec<String> = g.data.list("art/tiles/tiles.lst").to_vec();
+        let mut placed: Vec<fo_core::pattern::PatternTile> = Vec::with_capacity(tiles.len());
+
+        for (r, c, frm) in tiles {
+            let bytes = frm.to_bytes().map_err(|e| e.to_string())?;
+            Frm::parse(&bytes).map_err(|e| e.to_string())?;
+            let filename = format!("{prefix}_r{r:02}_c{c:02}.frm");
+            std::fs::write(tiles_dir.join(&filename), &bytes).map_err(|e| e.to_string())?;
+            let tile_id = if let Some(idx) = list
+                .iter()
+                .position(|n| n.eq_ignore_ascii_case(&filename))
+            {
+                idx
+            } else {
+                list.push(filename);
+                list.len() - 1
+            };
+            let tile_id = u16::try_from(tile_id)
+                .map_err(|_| "trop de tuiles dans tiles.lst (> 65535)".to_string())?;
+            placed.push(fo_core::pattern::PatternTile {
+                dx_tile: i32::from(*c),
+                dy_tile: i32::from(*r),
+                tile_id,
+            });
+        }
+
+        // Sauvegarder tiles.lst avec copie .bak si déjà présent dans master_patches.
+        let lst_path = tiles_dir.join("tiles.lst");
+        if lst_path.is_file() {
+            let _ = std::fs::copy(&lst_path, tiles_dir.join("tiles.lst.bak"));
+        }
+        let mut lst_text = list.join("\r\n");
+        lst_text.push_str("\r\n");
+        std::fs::write(&lst_path, lst_text.as_bytes()).map_err(|e| e.to_string())?;
+        g.data.forget_lists();
+        self.edit.tile_names = None;
+
+        // Créer le tampon JSON dans le dossier des motifs du mod.
+        let pat = fo_core::pattern::Pattern {
+            name: prefix.to_string(),
+            version: fo_core::pattern::PATTERN_VERSION,
+            variants: vec![fo_core::pattern::PatternVariant {
+                label: "défaut".to_string(),
+                anchor_hex: 0,
+                objects: Vec::new(),
+                floor: placed,
+                roof: Vec::new(),
+            }],
+            tags: vec!["tuiles".to_string()],
+        };
+        let stamp_msg = if let Some(dir) = self.stamps_dir() {
+            let p = fo_core::pattern::save_pattern(&dir, &pat).map_err(|e| e.to_string())?;
+            self.edit.stamp.loaded = false;
+            format!(" + tampon {}", p.display())
+        } else {
+            String::new()
+        };
+
+        Ok(format!(
+            "{} tuile(s) déployée(s) dans {} (tiles.lst mis à jour){stamp_msg}",
+            tiles.len(),
+            tiles_dir.display()
+        ))
     }
 }

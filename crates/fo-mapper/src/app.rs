@@ -49,6 +49,12 @@ pub(crate) enum Confirm {
     Close,
 }
 
+pub(crate) struct PidExamples {
+    pub pid: u32,
+    /// `(nom_carte, occurrences, première_élévation, premier_hexagone)`
+    pub hits: Vec<(String, usize, usize, u32)>,
+}
+
 pub struct MapperApp {
     pub(crate) game: Option<Game>,
     pub(crate) status: String,
@@ -108,6 +114,7 @@ pub struct MapperApp {
     pub(crate) show_right: bool,
     pub(crate) dock: crate::dock::DockLayout,
     pub(crate) audio: crate::audio::AmbientAudio,
+    pub(crate) pid_examples: Option<PidExamples>,
     pub(crate) layers: LayerSet,
     pub(crate) show_markers: bool,
     pub(crate) show_grid: bool,
@@ -251,6 +258,7 @@ impl MapperApp {
                 .map(|s| crate::dock::DockLayout::from_json(&s))
                 .unwrap_or_default(),
             audio: Default::default(),
+            pid_examples: None,
             layers,
             show_markers: flag(3, true),
             show_grid: flag(4, false),

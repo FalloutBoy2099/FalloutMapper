@@ -143,7 +143,7 @@ impl MapperApp {
             DockPanel::Maps => self.map_list(ui, ctx),
             DockPanel::Tools => self.edit_panel(ui),
             DockPanel::Inspector => {
-                if let Some(req) = self.inspector(ui) {
+                if let Some(req) = self.inspector(ui, ctx) {
                     *script_req = Some(req);
                 }
             }
