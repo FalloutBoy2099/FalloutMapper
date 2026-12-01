@@ -1163,7 +1163,7 @@ pub fn encounters(game: &Arc<GameData>, filter: Option<&str>, as_json: bool) -> 
 }
 
 /// Holodisques du Pip-Boy (`data/holodisk.txt` + `text/<lang>/game/pipboy.msg`).
-pub fn holodisks(game: &Arc<GameData>, filter: Option<&str>, as_json: bool) -> Result<()> {
+pub fn holodisks_data(game: &Arc<GameData>, filter: Option<&str>) -> Result<Value> {
     let text = game
         .read_data_text("data/holodisk.txt")
         .context("data/holodisk.txt introuvable")?;
@@ -1209,8 +1209,14 @@ pub fn holodisks(game: &Arc<GameData>, filter: Option<&str>, as_json: bool) -> R
             "extrait": excerpt,
         }));
     }
-    print(&json!({ "holodisques": rows }), as_json, || {
-        for h in &rows {
+    Ok(json!({ "holodisques": rows }))
+}
+
+pub fn holodisks(game: &Arc<GameData>, filter: Option<&str>, as_json: bool) -> Result<()> {
+    let v = holodisks_data(game, filter)?;
+    print(&v, as_json, || {
+        let rows = v["holodisques"].as_array();
+        for h in rows.into_iter().flatten() {
             println!(
                 "{:<18} GVAR {:<6} {}",
                 h["section"].as_str().unwrap_or(""),
@@ -1218,12 +1224,12 @@ pub fn holodisks(game: &Arc<GameData>, filter: Option<&str>, as_json: bool) -> R
                 h["titre"].as_str().unwrap_or("")
             );
         }
-        println!("{} holodisque(s)", rows.len());
+        println!("{} holodisque(s)", rows.map_or(0, Vec::len));
     })
 }
 
 /// Titres de karma (`game/editor.msg` 6000..=6008) et réputations (`data/karmavar.txt`).
-pub fn karma(game: &Arc<GameData>, as_json: bool) -> Result<()> {
+pub fn karma_data(game: &Arc<GameData>) -> Result<Value> {
     const THRESHOLDS: [(i32, &str); 9] = [
         (6000, ">= 1000"),
         (6001, "750..999"),
@@ -1280,11 +1286,17 @@ pub fn karma(game: &Arc<GameData>, as_json: bool) -> Result<()> {
     if titles.is_empty() && reputations.is_empty() {
         bail!("ni game/editor.msg (6000..6008) ni data/karmavar.txt n'ont été trouvés");
     }
-    let v = json!({ "titres": titles, "réputations": reputations });
+    Ok(json!({ "titres": titles, "réputations": reputations }))
+}
+
+pub fn karma(game: &Arc<GameData>, as_json: bool) -> Result<()> {
+    let v = karma_data(game)?;
     print(&v, as_json, || {
-        if !titles.is_empty() {
+        if let Some(titles) = v["titres"].as_array()
+            && !titles.is_empty()
+        {
             println!("Titres de karma ({}) :", titles.len());
-            for t in &titles {
+            for t in titles {
                 println!(
                     "  {:<12} {}",
                     t["plage"].as_str().unwrap_or(""),
@@ -1292,9 +1304,11 @@ pub fn karma(game: &Arc<GameData>, as_json: bool) -> Result<()> {
                 );
             }
         }
-        if !reputations.is_empty() {
+        if let Some(reputations) = v["réputations"].as_array()
+            && !reputations.is_empty()
+        {
             println!("Réputations ({}) :", reputations.len());
-            for r in &reputations {
+            for r in reputations {
                 println!(
                     "  {:<24} GVAR {:<6} {}",
                     r["section"].as_str().unwrap_or(""),

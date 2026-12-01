@@ -118,7 +118,7 @@ Référence du compilateur : <https://github.com/sfall-team/sslc>.
 | `ssl <fichier.ssl> [-I dossier] [-p proc] [--gvar N]` | analyse statique d'une source SSL (ne demande pas le jeu) |
 | `ssl-xref <dossier> [--gvar N] [--mvar N]` | références croisées GVAR/MVAR sur tout un dossier de scripts SSL |
 | `lint-script <fichier.ssl\|nom.int>` | linter statique d'un script `.ssl` ou `.int` compilé (sans source) |
-| `mcp` | serveur MCP (JSON-RPC 2.0 sur stdin/stdout) exposant 8 outils d'analyse aux assistants IA |
+| `mcp` | serveur MCP (JSON-RPC 2.0 sur stdin/stdout) exposant 10 outils d'analyse aux assistants IA |
 
 ### Réglages de l'utilisateur
 

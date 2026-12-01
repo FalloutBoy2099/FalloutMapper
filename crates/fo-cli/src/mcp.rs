@@ -178,6 +178,21 @@ fn tool_definitions() -> Vec<Value> {
                 "required": ["path"]
             }
         }),
+        json!({
+            "name": "holodisks",
+            "description": "Liste les holodisques du Pip-Boy (data/holodisk.txt + pipboy.msg).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "filter": { "type": "string", "description": "Filtre optionnel sur le titre, GVAR ou extrait" }
+                }
+            }
+        }),
+        json!({
+            "name": "karma",
+            "description": "Liste les titres de karma (editor.msg) et réputations (data/karmavar.txt).",
+            "inputSchema": { "type": "object", "properties": {} }
+        }),
     ]
 }
 
@@ -349,6 +364,15 @@ fn call_tool(game: Option<&Arc<GameData>>, name: &str, args: &Value) -> Result<V
                 .context("paramètre `path` requis")?;
             tools::inspect_save_data(Path::new(path))
         }
+        "holodisks" => {
+            let g = require_game(game)?;
+            let filter = args.get("filter").and_then(Value::as_str);
+            tools::holodisks_data(g, filter)
+        }
+        "karma" => {
+            let g = require_game(game)?;
+            tools::karma_data(g)
+        }
         other => bail!("outil MCP inconnu : {other}"),
     }
 }
@@ -366,7 +390,7 @@ mod tests {
 
         let list = handle_request(None, &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}))
             .unwrap();
-        assert!(list["result"]["tools"].as_array().unwrap().len() >= 5);
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 10);
 
         // Notification : pas de réponse.
         assert!(
