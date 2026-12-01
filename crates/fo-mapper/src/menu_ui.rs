@@ -197,6 +197,27 @@ impl MapperApp {
                 ui.separator();
                 ui.checkbox(&mut self.show_left, crate::i18n::t("Panneau des cartes"));
                 ui.checkbox(&mut self.show_right, crate::i18n::t("Panneau d'édition et d'infos"));
+                ui.menu_button("Ancrage des panneaux", |ui| {
+                    use crate::dock::{DockPanel, DockZone};
+                    for panel in [DockPanel::Maps, DockPanel::Tools, DockPanel::Inspector] {
+                        ui.menu_button(crate::i18n::t(panel.title()), |ui| {
+                            let cur = self.dock.zone(panel);
+                            for (zone, label) in DockZone::ALL {
+                                if ui.selectable_label(cur == zone, label).clicked() {
+                                    self.dock.set_zone(panel, zone);
+                                    ui.close();
+                                }
+                            }
+                        });
+                    }
+                    ui.separator();
+                    if ui.button("Réinitialiser la disposition").clicked() {
+                        self.dock.reset();
+                        self.show_left = true;
+                        self.show_right = true;
+                        ui.close();
+                    }
+                });
                 ui.separator();
                 ui.checkbox(&mut self.window.remember_size, crate::i18n::t("Mémoriser les dimensions"));
                 ui.checkbox(&mut self.window.remember_pos, crate::i18n::t("Mémoriser la position"));

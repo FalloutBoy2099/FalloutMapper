@@ -23,6 +23,7 @@ pub(crate) const KEY_LAYERS: &str = "layers2";
 pub(crate) const KEY_VIEW: &str = "view_flags";
 pub(crate) const KEY_MAPLIST: &str = "maplist_mode";
 pub(crate) const KEY_TOOLBAR: &str = "toolbar_tools";
+pub(crate) const KEY_DOCK: &str = "dock_layout";
 pub(crate) const KEY_RECENT_GAMES: &str = "recent_games";
 pub(crate) const KEY_RECENT_SAVE: &str = "recent_save_dirs";
 /// Nombre maximal de textures créées par image affichée (évite un blocage au premier affichage).
@@ -105,6 +106,7 @@ pub struct MapperApp {
     pub(crate) show_scripted: bool,
     pub(crate) show_left: bool,
     pub(crate) show_right: bool,
+    pub(crate) dock: crate::dock::DockLayout,
     pub(crate) layers: LayerSet,
     pub(crate) show_markers: bool,
     pub(crate) show_grid: bool,
@@ -244,6 +246,9 @@ impl MapperApp {
             show_scripted: flag(0, false),
             show_left: flag(1, true),
             show_right: flag(2, true),
+            dock: saved(KEY_DOCK)
+                .map(|s| crate::dock::DockLayout::from_json(&s))
+                .unwrap_or_default(),
             layers,
             show_markers: flag(3, true),
             show_grid: flag(4, false),
@@ -657,11 +662,6 @@ impl eframe::App for MapperApp {
                 });
             });
         });
-        if self.show_left && self.mode == Mode::Map {
-            egui::Panel::left("maps")
-                .default_size(260.0)
-                .show(ui, |ui| self.map_list(ui, &ctx));
-        }
         if let (Some(file), Some(g)) = (self.open_script_request.take(), &self.game) {
             self.scripts.open_file(&g.data, &file);
             self.mode = Mode::Scripts;
@@ -669,31 +669,7 @@ impl eframe::App for MapperApp {
         self.tab_bar(ui);
         match self.mode {
             Mode::Map => {
-                let request = if !self.show_right {
-                    None
-                } else {
-                    egui::Panel::right("inspector")
-                        .resizable(true)
-                        .default_size(340.0)
-                        .min_size(240.0)
-                        .show(ui, |ui| {
-                            // Le contenu s'adapte à la largeur du panneau : il ne change pas de largeur selon la sélection.
-                            egui::ScrollArea::vertical()
-                                .auto_shrink([false, false])
-                                .show(ui, |ui| {
-                                    if self.edit.enabled {
-                                        self.edit_panel(ui);
-                                        ui.separator();
-                                    }
-                                    let request = self.inspector(ui);
-                                    // Marge sous le contenu : le dernier élément ne colle pas au bord du panneau.
-                                    ui.add_space(24.0);
-                                    request
-                                })
-                                .inner
-                        })
-                        .inner
-                };
+                let request = self.render_dock_panels(ui, &ctx);
                 egui::CentralPanel::default().show(ui, |ui| self.map_area(ui));
                 if let (Some(file), Some(g)) = (request, &self.game) {
                     self.scripts.open_file(&g.data, &file);
@@ -757,6 +733,7 @@ impl eframe::App for MapperApp {
             KEY_TOOLBAR,
             crate::toolbar::tools_to_string(&self.toolbar_tools),
         );
+        crate::settings::set_string(KEY_DOCK, self.dock.to_json());
         crate::settings::set_string(KEY_MAPLIST, self.map_list.to_bits().to_string());
         let bits = [
             self.show_scripted,

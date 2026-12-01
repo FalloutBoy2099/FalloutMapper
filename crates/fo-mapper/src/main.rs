@@ -15,6 +15,7 @@ mod palette_ui;
 mod check_ui;
 mod construction_ui;
 mod diff_ui;
+mod dock;
 mod edit_ui;
 mod effects;
 mod exit_ui;
