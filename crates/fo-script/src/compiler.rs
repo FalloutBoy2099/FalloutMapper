@@ -74,10 +74,13 @@ pub fn compile(
         for path in includes.iter().filter(|p| p.is_dir()) {
             command.arg(format!("-I{}", path.display()));
         }
-        command
-            .arg(input.file_name().unwrap())
-            .arg("-o")
-            .arg(output.file_name().unwrap());
+        let input_name = input
+            .file_name()
+            .ok_or_else(|| "nom de fichier source invalide".to_string())?;
+        let output_name = output
+            .file_name()
+            .ok_or_else(|| "nom de fichier de sortie invalide".to_string())?;
+        command.arg(input_name).arg("-o").arg(output_name);
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -88,7 +91,7 @@ pub fn compile(
             .map_err(|e| format!("{} : {e}", executable.display()))?;
         let decode = |bytes: &[u8]| bytes.iter().map(|&b| b as char).collect::<String>();
         let log = format!("{}{}", decode(&compiled.stdout), decode(&compiled.stderr)).replace(
-            input.file_name().unwrap().to_string_lossy().as_ref(),
+            input_name.to_string_lossy().as_ref(),
             &source.display().to_string(),
         );
         if !compiled.status.success() || !output.is_file() {

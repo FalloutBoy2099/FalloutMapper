@@ -103,7 +103,7 @@ pub fn render_shaded(
                     let pi = di / 4;
                     let source =
                         s.indices.get(si / 4).copied().unwrap_or_else(|| {
-                            tables.nearest(pixels[si..si + 4].try_into().unwrap())
+                            tables.nearest([pixels[si], pixels[si + 1], pixels[si + 2], pixels[si + 3]])
                         });
                     let index = match item.blend {
                         Blend::Palette(effect) => tables.mix(effect, source, indices[pi], light),
@@ -119,7 +119,12 @@ pub fn render_shaded(
                                 + img.data[di + c] as u32 * (255 - alpha))
                                 / 255) as u8;
                         }
-                        indices[pi] = tables.nearest(img.data[di..di + 4].try_into().unwrap());
+                        indices[pi] = tables.nearest([
+                    img.data[di],
+                    img.data[di + 1],
+                    img.data[di + 2],
+                    img.data[di + 3],
+                ]);
                     }
                 } else {
                     for c in 0..3 {

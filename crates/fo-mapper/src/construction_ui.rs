@@ -159,9 +159,12 @@ impl MapperApp {
         let mut additions = plan.clone();
         additions.doors.drain(..reused);
         let mut counts = Default::default();
+        let Some(game_data) = self.game.as_ref().map(|g| g.data.clone()) else {
+            return;
+        };
         build::place_plan(
             &mut changed,
-            &self.game.as_ref().unwrap().data,
+            &game_data,
             &model,
             e,
             &additions,
@@ -258,11 +261,14 @@ impl MapperApp {
                         if let Some((_,ids))=model.floor_choice(&names) {build::fill_tiles(&mut map,0,fo_core::map::TileLayer::Floor,&build::interior_squares(&plan.hexes),&ids,self.analysis.stats(fo_core::map::TileLayer::Floor).map(|s|s.as_ref()),1);}
                         let scene=fo_scene::build_scene(&map,0,&game.art);
                         let objects:Vec<_>=scene.items.iter().filter(|p|p.object.is_some()).collect();
-                        if objects.is_empty() {continue;}
-                        let x=objects.iter().map(|p|p.x).min().unwrap()-8;
-                        let y=objects.iter().map(|p|p.y).min().unwrap()-8;
-                        let w=objects.iter().map(|p|p.x+p.sprite.width as i32).max().unwrap()-x+8;
-                        let h=objects.iter().map(|p|p.y+p.sprite.height as i32).max().unwrap()-y+8;
+                        let Some((x0, y0, x1, y1)) = objects.iter().fold(None::<(i32, i32, i32, i32)>, |acc, p| {
+                            let (px1, py1) = (p.x + p.sprite.width as i32, p.y + p.sprite.height as i32);
+                            Some(match acc {
+                                None => (p.x, p.y, px1, py1),
+                                Some((a, b, c, d)) => (a.min(p.x), b.min(p.y), c.max(px1), d.max(py1)),
+                            })
+                        }) else { continue; };
+                        let (x, y, w, h) = (x0 - 8, y0 - 8, x1 - x0 + 16, y1 - y0 + 16);
                         let image=fo_scene::render_shaded(&scene,fo_scene::LayerSet::all(),(x,y,w,h),2,None,[26,26,26,255],&mut |_|Some(1.0));
                         let tex=ui.ctx().load_texture(format!("palette_{}",style.label),egui::ColorImage::from_rgba_unmultiplied([image.width as usize,image.height as usize],&image.data),egui::TextureOptions::LINEAR);
                         self.edit.room.palette_thumbs.insert(style.label.clone(),tex);

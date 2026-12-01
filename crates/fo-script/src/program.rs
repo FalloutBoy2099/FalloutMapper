@@ -241,16 +241,16 @@ fn read_header_tail(
                 }
             }
             O_STORE_EXTERNAL => {
-                if pending.len() >= 2 {
-                    let name = pending.pop().unwrap();
-                    let value = pending.pop().unwrap();
-                    if name.code == O_STRINGOP && is_value(&value) {
-                        used_names.insert(name.arg);
-                        exported.push(ExportedVar {
-                            name: names.get(name.arg).unwrap_or("?").to_string(),
-                            value,
-                        });
-                    }
+                if pending.len() >= 2
+                    && let (Some(name), Some(value)) = (pending.pop(), pending.pop())
+                    && name.code == O_STRINGOP
+                    && is_value(&value)
+                {
+                    used_names.insert(name.arg);
+                    exported.push(ExportedVar {
+                        name: names.get(name.arg).unwrap_or("?").to_string(),
+                        value,
+                    });
                 }
             }
             O_EXPORT_PROC => {
