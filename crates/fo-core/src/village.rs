@@ -195,35 +195,6 @@ fn add_scenery(m: &mut Map, game: &GameData, item: &PaletteItem, hex: u32) -> bo
     true
 }
 
-/// Comble les trous d'une route : une case libre entourée de route sur au moins trois côtés en fait partie (deux passes), hors `except`.
-fn close_gaps(squares: &[usize], except: &HashSet<usize>) -> Vec<usize> {
-    let mut set: HashSet<usize> = squares.iter().copied().collect();
-    for _ in 0..2 {
-        let mut add = Vec::new();
-        let candidates: HashSet<usize> = set
-            .iter()
-            .flat_map(|&s| [s + 1, s.wrapping_sub(1), s + 100, s.wrapping_sub(100)])
-            .filter(|&c| c < 10_000 && !set.contains(&c) && !except.contains(&c))
-            .collect();
-        for c in candidates {
-            let n = [c + 1, c.wrapping_sub(1), c + 100, c.wrapping_sub(100)]
-                .iter()
-                .filter(|s| set.contains(s))
-                .count();
-            if n >= 3 {
-                add.push(c);
-            }
-        }
-        if add.is_empty() {
-            break;
-        }
-        set.extend(add);
-    }
-    let mut v: Vec<usize> = set.into_iter().collect();
-    v.sort_unstable();
-    v
-}
-
 /// Pose une construction réelle d'une carte du jeu dans l'emplacement `site` ; renvoie ses hexagones et sa porte d'entrée, ou `None` si aucune
 /// ne tient. L'entrée est la porte du bord la plus proche du coin avant ; sans porte au bord, on ouvre un passage dans le mur de devant.
 fn place_game_building(map: &mut Map, game: &GameData, o: &GenOptions, site: &crate::procgen::BuildingSite, rng: &mut Rng, counts: &mut Counts, index: usize) -> Option<(HashSet<u32>, Option<u32>)> {
@@ -451,7 +422,7 @@ pub fn generate(map: &mut Map, game: &GameData, model: &StyleModel, o: &GenOptio
             .into_iter()
             .filter(|s| !building_squares.contains(s))
             .collect();
-    let road_squares = close_gaps(&road_squares, &building_squares);
+    let road_squares = crate::roads::smooth_road_squares(&road_squares, &building_squares);
     // Routes continues : tuile de bord là où la route s'arrête, asphalte plein ailleurs ; sans jeu de tuiles mesuré, tirage dans la famille.
     // Chaque tronçon d'un seul tenant est posé d'après l'agencement appris des cartes du jeu ; à défaut, d'après les tuiles mesurées.
     for (k, part) in crate::roads::components(&road_squares).iter().enumerate() {

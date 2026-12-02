@@ -13,6 +13,8 @@ use std::collections::{HashMap, HashSet};
 const SIDE: usize = 100;
 /// Part de terre (en %) qu'on attend d'un côté qui borde la route.
 const EDGE: i32 = 70;
+/// Part de terre modérée (en %) attendue dans les quarts touchant un angle rentrant (virage / carrefour).
+const INNER_CORNER: i32 = 22;
 
 /// Les tuiles d'une famille de route et la terre qu'elles portent dans chaque quart.
 #[derive(Debug, Clone, Default)]
@@ -46,10 +48,16 @@ impl RoadSet {
     /// La tuile qui convient à `open` (haut-gauche, haut-droit, bas-gauche, bas-droit : `true` si la route s'arrête de ce côté).
     /// Parmi les meilleures, `roll` départage pour varier l'asphalte.
     pub fn pick(&self, open: [bool; 4], roll: u64) -> Option<u16> {
-        let score = |d: &[u8; 4]| -> i32 { (0..4).map(|q| (i32::from(d[q]) - if open[q] { EDGE } else { 0 }).abs()).sum() };
+        let target = open.map(|o| if o { EDGE } else { 0 });
+        self.pick_target(target, roll)
+    }
+
+    /// Variante générale de `pick` avec une part de terre cible par quart (0 = asphalte plein, ~22 = angle rentrant, ~70 = bord).
+    pub fn pick_target(&self, target: [i32; 4], roll: u64) -> Option<u16> {
+        let score = |d: &[u8; 4]| -> i32 { (0..4).map(|q| (i32::from(d[q]) - target[q]).abs()).sum() };
         let best = self.tiles.iter().map(|(_, d)| score(d)).min()?;
         // Les cases pleines tolèrent un peu de terre dispersée (fissures) ; les bords demandent la tuile la plus proche.
-        let slack = if open == [false; 4] { 14 } else { 6 };
+        let slack = if target == [0; 4] { 14 } else { 6 };
         let near: Vec<u16> = self.tiles.iter().filter(|(_, d)| score(d) <= best + slack).map(|(id, _)| *id).collect();
         near.get((roll % near.len().max(1) as u64) as usize).copied()
     }
@@ -106,18 +114,116 @@ pub fn components(squares: &[usize]) -> Vec<Vec<usize>> {
     out
 }
 
-/// Les côtés ouverts de la case `sq` : voisins (ligne − 1, colonne − 1, colonne + 1, ligne + 1) qui ne sont pas de la route.
-fn open_sides(roads: &HashSet<usize>, sq: usize) -> [bool; 4] {
+/// Cibles de terre par quart de losange pour `sq` : les 4 côtés cardinaux ouverts demandent `EDGE`,
+/// et un angle rentrant (diagonale ouverte entre deux côtés routiers adjacents) demande `INNER_CORNER`
+/// pour adoucir les virages et carrefours.
+fn dirt_target(roads: &HashSet<usize>, sq: usize) -> [i32; 4] {
     let (c, r) = (sq % SIDE, sq / SIDE);
     let has = |dc: i32, dr: i32| {
         let (nc, nr) = (c as i32 + dc, r as i32 + dr);
-        (0..SIDE as i32).contains(&nc) && (0..SIDE as i32).contains(&nr) && roads.contains(&(nr as usize * SIDE + nc as usize))
+        (0..SIDE as i32).contains(&nc)
+            && (0..SIDE as i32).contains(&nr)
+            && roads.contains(&(nr as usize * SIDE + nc as usize))
     };
-    [!has(0, -1), !has(-1, 0), !has(1, 0), !has(0, 1)]
+    let (n, w, e, s) = (has(0, -1), has(-1, 0), has(1, 0), has(0, 1));
+    let mut target = [
+        if !n { EDGE } else { 0 },
+        if !w { EDGE } else { 0 },
+        if !e { EDGE } else { 0 },
+        if !s { EDGE } else { 0 },
+    ];
+    // Angles rentrants : deux côtés adjacents sont de la route, mais la diagonale entre eux est de la terre.
+    if n && w && !has(-1, -1) {
+        target[0] = target[0].max(INNER_CORNER);
+        target[1] = target[1].max(INNER_CORNER);
+    }
+    if n && e && !has(1, -1) {
+        target[0] = target[0].max(INNER_CORNER);
+        target[2] = target[2].max(INNER_CORNER);
+    }
+    if s && w && !has(-1, 1) {
+        target[1] = target[1].max(INNER_CORNER);
+        target[3] = target[3].max(INNER_CORNER);
+    }
+    if s && e && !has(1, 1) {
+        target[2] = target[2].max(INNER_CORNER);
+        target[3] = target[3].max(INNER_CORNER);
+    }
+    target
 }
 
-/// Pose les tuiles de `set` sur `squares` (la route) : asphalte plein au milieu, tuiles de bord là où la route s'arrête. Renvoie le nombre
-/// de cases posées.
+/// Lisse l'empreinte d'une route en supprimant les pincements purement diagonaux (marches d'escalier)
+/// et les encoches de 1 case, hors `except` (emprises des bâtiments).
+pub fn smooth_road_squares(squares: &[usize], except: &HashSet<usize>) -> Vec<usize> {
+    let mut set: HashSet<usize> = squares.iter().copied().filter(|&s| s < SIDE * SIDE).collect();
+    for _ in 0..3 {
+        let mut add = Vec::new();
+        let current: Vec<usize> = set.iter().copied().collect();
+        for sq in current {
+            let (c, r) = ((sq % SIDE) as i32, (sq / SIDE) as i32);
+            // 1. Pincement diagonal : deux cases de route se touchent uniquement en diagonale → on comble un pont orthogonal.
+            for (dc, dr) in [(1i32, 1i32), (1, -1)] {
+                let (nc, nr) = (c + dc, r + dr);
+                if !(0..SIDE as i32).contains(&nc) || !(0..SIDE as i32).contains(&nr) {
+                    continue;
+                }
+                let diag = nr as usize * SIDE + nc as usize;
+                if !set.contains(&diag) {
+                    continue;
+                }
+                let a = r as usize * SIDE + nc as usize;
+                let b = nr as usize * SIDE + c as usize;
+                if !set.contains(&a) && !set.contains(&b) {
+                    if !except.contains(&a) {
+                        add.push(a);
+                    } else if !except.contains(&b) {
+                        add.push(b);
+                    }
+                }
+            }
+        }
+        // 2. Comble les encoches (case libre entourée de route sur >= 3 côtés cardinaux).
+        let candidates: HashSet<usize> = set
+            .iter()
+            .flat_map(|&s| {
+                let (c, r) = ((s % SIDE) as i32, (s / SIDE) as i32);
+                [(-1, 0), (1, 0), (0, -1), (0, 1)]
+                    .into_iter()
+                    .filter_map(move |(dc, dr)| {
+                        let (nc, nr) = (c + dc, r + dr);
+                        ((0..SIDE as i32).contains(&nc) && (0..SIDE as i32).contains(&nr))
+                            .then_some(nr as usize * SIDE + nc as usize)
+                    })
+            })
+            .filter(|c| !set.contains(c) && !except.contains(c))
+            .collect();
+        for c_sq in candidates {
+            let (c, r) = ((c_sq % SIDE) as i32, (c_sq / SIDE) as i32);
+            let n = [(-1, 0), (1, 0), (0, -1), (0, 1)]
+                .into_iter()
+                .filter(|&(dc, dr)| {
+                    let (nc, nr) = (c + dc, r + dr);
+                    (0..SIDE as i32).contains(&nc)
+                        && (0..SIDE as i32).contains(&nr)
+                        && set.contains(&(nr as usize * SIDE + nc as usize))
+                })
+                .count();
+            if n >= 3 {
+                add.push(c_sq);
+            }
+        }
+        if add.is_empty() {
+            break;
+        }
+        set.extend(add);
+    }
+    let mut out: Vec<usize> = set.into_iter().collect();
+    out.sort_unstable();
+    out
+}
+
+/// Pose les tuiles de `set` sur `squares` (la route) : asphalte plein au milieu, tuiles de bord là où la route s'arrête,
+/// et transitions adoucies dans les angles rentrants. Renvoie le nombre de cases posées.
 pub fn paint_roads(map: &mut Map, elevation: usize, squares: &[usize], set: &RoadSet, seed: u64) -> usize {
     let roads: HashSet<usize> = squares.iter().copied().collect();
     let mut state = seed | 1;
@@ -131,7 +237,7 @@ pub fn paint_roads(map: &mut Map, elevation: usize, squares: &[usize], set: &Roa
     ordered.sort_unstable();
     let mut placed = 0;
     for sq in ordered {
-        if let Some(id) = set.pick(open_sides(&roads, sq), roll())
+        if let Some(id) = set.pick_target(dirt_target(&roads, sq), roll())
             && map.set_tile(elevation, sq, TileLayer::Floor, id)
         {
             placed += 1;
@@ -513,5 +619,43 @@ mod tests {
         // Une forme jamais vue (une seule ligne) est refusée.
         let one: Vec<usize> = (40..60).map(|c| 30 * SIDE + c).collect();
         assert!(!model.paint(&mut dst, 0, &one, &[11, 12, 13], 9));
+    }
+
+    #[test]
+    fn smooth_road_squares_bridges_diagonal_stairs_and_respects_buildings() {
+        // Escalier diagonal pur : (10,10), (11,11), (12,12)
+        let stairs = vec![10 * SIDE + 10, 11 * SIDE + 11, 12 * SIDE + 12];
+        let mut building = HashSet::new();
+        building.insert(10 * SIDE + 11); // bloque le pont haut-droit entre (10,10) et (11,11)
+        let smoothed = smooth_road_squares(&stairs, &building);
+        // Le pont alternatif (11,10) est posé sans empiéter sur le bâtiment (10,11).
+        assert!(!smoothed.contains(&(10 * SIDE + 11)));
+        assert!(smoothed.contains(&(11 * SIDE + 10)));
+        // Entre (11,11) et (12,12), le pont (11,12) est posé.
+        assert!(smoothed.contains(&(11 * SIDE + 12)));
+    }
+
+    #[test]
+    fn paint_roads_rounds_inner_corners_when_corner_tile_exists() {
+        let set = RoadSet::from_measures(vec![
+            (1000, [0, 0, 0, 0]),    // asphalte plein
+            (1005, [22, 22, 0, 0]),  // angle rentrant haut (-1, -1) ouvert
+            (1010, [70, 0, 0, 0]),   // bord haut-gauche
+            (1011, [0, 70, 0, 0]),   // bord haut-droit
+            (1012, [0, 0, 70, 0]),   // bord bas-gauche
+            (1013, [0, 0, 0, 70]),   // bord bas-droit
+        ]);
+        // Carrefour en L autour de (20, 20) : les 4 voisins cardinaux sont route, mais (-1,-1) = (19,19) est terre.
+        let mut sqs = Vec::new();
+        for r in 19..=21 {
+            for c in 19..=21 {
+                if (c, r) != (19, 19) {
+                    sqs.push(r * SIDE + c);
+                }
+            }
+        }
+        let mut map = Map::new_empty("l", 1);
+        paint_roads(&mut map, 0, &sqs, &set, 1);
+        assert_eq!(map.tile(0, 20 * SIDE + 20).unwrap().floor, 1005);
     }
 }
