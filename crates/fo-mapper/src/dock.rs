@@ -44,6 +44,8 @@ pub(crate) struct DockLayout {
     pub maps: DockZone,
     pub tools: DockZone,
     pub inspector: DockZone,
+    #[serde(skip)]
+    pub dragging: Option<DockPanel>,
 }
 
 impl Default for DockLayout {
@@ -52,6 +54,7 @@ impl Default for DockLayout {
             maps: DockZone::Left,
             tools: DockZone::Right,
             inspector: DockZone::Right,
+            dragging: None,
         }
     }
 }
@@ -86,11 +89,50 @@ impl DockLayout {
     }
 }
 
-/// Barre d'en-tête compacte d'un panneau ancrable avec boutons d'ancrage rapide (◀ ▶ ▼ ❐).
-fn dock_header(ui: &mut egui::Ui, panel: DockPanel, current: DockZone) -> Option<DockZone> {
+/// Calcule la zone d'ancrage et le rectangle d'aperçu correspondant à la position du pointeur dans la fenêtre.
+fn drop_zone_for_point(screen: egui::Rect, pos: egui::Pos2) -> (DockZone, egui::Rect) {
+    let side_w = (screen.width() * 0.22).clamp(160.0, 320.0);
+    let bot_h = (screen.height() * 0.24).clamp(140.0, 260.0);
+    if pos.x <= screen.left() + side_w {
+        (
+            DockZone::Left,
+            egui::Rect::from_min_max(screen.min, egui::pos2(screen.left() + side_w, screen.bottom())),
+        )
+    } else if pos.x >= screen.right() - side_w {
+        (
+            DockZone::Right,
+            egui::Rect::from_min_max(egui::pos2(screen.right() - side_w, screen.top()), screen.max),
+        )
+    } else if pos.y >= screen.bottom() - bot_h {
+        (
+            DockZone::Bottom,
+            egui::Rect::from_min_max(egui::pos2(screen.left(), screen.bottom() - bot_h), screen.max),
+        )
+    } else {
+        let half = egui::vec2(140.0, 100.0);
+        (
+            DockZone::Floating,
+            egui::Rect::from_center_size(pos, half * 2.0),
+        )
+    }
+}
+
+/// Barre d'en-tête compacte d'un panneau ancrable : poignée glisser-déposer + boutons d'ancrage rapide (◀ ▶ ▼ ❐).
+/// Renvoie `(nouvelle_zone_par_clic, début_de_glisser)`.
+fn dock_header(ui: &mut egui::Ui, panel: DockPanel, current: DockZone) -> (Option<DockZone>, bool) {
     let mut next = None;
+    let mut drag_started = false;
     ui.horizontal(|ui| {
-        ui.strong(t(panel.title()));
+        let handle = ui
+            .add(
+                egui::Label::new(egui::RichText::new(format!("⋮⋮ {}", t(panel.title()))).strong())
+                    .sense(egui::Sense::drag()),
+            )
+            .on_hover_cursor(egui::CursorIcon::Grab)
+            .on_hover_text("Glissez cet en-tête vers un bord (gauche, droite, bas) ou le centre (flottant)");
+        if handle.drag_started() {
+            drag_started = true;
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             for (zone, glyph, tip) in [
@@ -110,7 +152,7 @@ fn dock_header(ui: &mut egui::Ui, panel: DockPanel, current: DockZone) -> Option
         });
     });
     ui.separator();
-    next
+    (next, drag_started)
 }
 
 impl MapperApp {
@@ -136,8 +178,12 @@ impl MapperApp {
         panel: DockPanel,
         script_req: &mut Option<String>,
     ) {
-        if let Some(new_zone) = dock_header(ui, panel, self.dock.zone(panel)) {
+        let (clicked_zone, drag_started) = dock_header(ui, panel, self.dock.zone(panel));
+        if let Some(new_zone) = clicked_zone {
             self.dock.set_zone(panel, new_zone);
+        }
+        if drag_started {
+            self.dock.dragging = Some(panel);
         }
         match panel {
             DockPanel::Maps => self.map_list(ui, ctx),
@@ -259,6 +305,55 @@ impl MapperApp {
             }
         }
 
+        // Aperçu en direct du glisser-déposer d'un panneau vers un bord ou en fenêtre flottante.
+        if let Some(panel) = self.dock.dragging {
+            ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+            let (pos, down, esc) = ctx.input(|i| {
+                (
+                    i.pointer.latest_pos(),
+                    i.pointer.primary_down(),
+                    i.key_pressed(egui::Key::Escape),
+                )
+            });
+            if esc {
+                self.dock.dragging = None;
+            } else if let Some(pos) = pos {
+                let (zone, rect) = drop_zone_for_point(ctx.content_rect(), pos);
+                let painter = ctx.layer_painter(egui::LayerId::new(
+                    egui::Order::Tooltip,
+                    egui::Id::unique("dock_drop_preview"),
+                ));
+                painter.rect_filled(
+                    rect.shrink(4.0),
+                    6.0,
+                    egui::Color32::from_rgba_unmultiplied(80, 160, 255, 55),
+                );
+                painter.rect_stroke(
+                    rect.shrink(4.0),
+                    6.0,
+                    egui::Stroke::new(2.0, egui::Color32::from_rgb(100, 185, 255)),
+                    egui::StrokeKind::Inside,
+                );
+                let zone_label = DockZone::ALL
+                    .iter()
+                    .find(|(z, _)| *z == zone)
+                    .map_or("", |(_, l)| *l);
+                painter.text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    format!("{} → {zone_label}", t(panel.title())),
+                    egui::FontId::proportional(16.0),
+                    egui::Color32::WHITE,
+                );
+                if !down {
+                    self.dock.set_zone(panel, zone);
+                    self.dock.dragging = None;
+                }
+            } else if !down {
+                self.dock.dragging = None;
+            }
+        }
+
         script_req
     }
 }
@@ -282,5 +377,14 @@ mod tests {
         d.reset();
         assert_eq!(d, DockLayout::default());
         assert_eq!(DockLayout::from_json("invalid"), DockLayout::default());
+    }
+
+    #[test]
+    fn drop_zone_maps_edges_and_center() {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0));
+        assert_eq!(drop_zone_for_point(screen, egui::pos2(40.0, 400.0)).0, DockZone::Left);
+        assert_eq!(drop_zone_for_point(screen, egui::pos2(1240.0, 400.0)).0, DockZone::Right);
+        assert_eq!(drop_zone_for_point(screen, egui::pos2(640.0, 760.0)).0, DockZone::Bottom);
+        assert_eq!(drop_zone_for_point(screen, egui::pos2(640.0, 350.0)).0, DockZone::Floating);
     }
 }
