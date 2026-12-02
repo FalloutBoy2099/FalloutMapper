@@ -91,8 +91,14 @@ impl AcmAudio {
         Ok(Self { info, samples })
     }
 
-    /// Encode les échantillons décodés en fichier RIFF/WAVE PCM 16 bits standard.
+    /// Encode les échantillons décodés en fichier RIFF/WAVE PCM 16 bits standard (volume 100 %).
     pub fn to_wav_bytes(&self) -> Vec<u8> {
+        self.to_wav_bytes_scaled(1.0)
+    }
+
+    /// Encode les échantillons décodés en WAV PCM 16 bits en appliquant un facteur de volume (`0.0..=1.0`).
+    pub fn to_wav_bytes_scaled(&self, volume: f32) -> Vec<u8> {
+        let gain = volume.clamp(0.0, 1.0);
         let data_bytes = (self.samples.len() * 2) as u32;
         let byte_rate = u32::from(self.info.sample_rate) * u32::from(self.info.channels) * 2;
         let block_align = self.info.channels * 2;
@@ -111,7 +117,10 @@ impl AcmAudio {
         out.extend_from_slice(b"data");
         out.extend_from_slice(&data_bytes.to_le_bytes());
         for &s in &self.samples {
-            out.extend_from_slice(&s.to_le_bytes());
+            let scaled = (f32::from(s) * gain)
+                .round()
+                .clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16;
+            out.extend_from_slice(&scaled.to_le_bytes());
         }
         out
     }
@@ -627,5 +636,9 @@ mod tests {
         assert_eq!(&wav[0..4], b"RIFF");
         assert_eq!(&wav[8..12], b"WAVE");
         assert_eq!(wav.len(), 44 + 8 * 2);
+
+        // Volume à 0 % → tous les échantillons PCM sont à zéro.
+        let muted = audio.to_wav_bytes_scaled(0.0);
+        assert!(muted[44..].iter().all(|&b| b == 0));
     }
 }

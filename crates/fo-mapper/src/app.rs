@@ -24,6 +24,7 @@ pub(crate) const KEY_VIEW: &str = "view_flags";
 pub(crate) const KEY_MAPLIST: &str = "maplist_mode";
 pub(crate) const KEY_TOOLBAR: &str = "toolbar_tools";
 pub(crate) const KEY_DOCK: &str = "dock_layout";
+pub(crate) const KEY_AUDIO: &str = "audio_prefs";
 pub(crate) const KEY_RECENT_GAMES: &str = "recent_games";
 pub(crate) const KEY_RECENT_SAVE: &str = "recent_save_dirs";
 /// Nombre maximal de textures créées par image affichée (évite un blocage au premier affichage).
@@ -257,7 +258,13 @@ impl MapperApp {
             dock: saved(KEY_DOCK)
                 .map(|s| crate::dock::DockLayout::from_json(&s))
                 .unwrap_or_default(),
-            audio: Default::default(),
+            audio: {
+                let mut a = crate::audio::AmbientAudio::default();
+                if let Some(s) = saved(KEY_AUDIO) {
+                    a.prefs = crate::audio::AudioPrefs::from_json(&s);
+                }
+                a
+            },
             pid_examples: None,
             layers,
             show_markers: flag(3, true),
@@ -367,6 +374,9 @@ impl MapperApp {
                 );
                 let art = Arc::new(ArtLibrary::new(data.clone()));
                 self.scripts.set_game(data.clone());
+                self.audio.invalidate_lists();
+                self.audio.stop_music();
+                self.audio.stop_sfx();
                 self.game = Some(Game { data, art, maps });
                 self.anim = PaletteAnim {
                     speed_factor: self
@@ -628,6 +638,7 @@ impl eframe::App for MapperApp {
         self.file_windows(&ctx);
         self.world_windows(&ctx);
         self.links_window(&ctx);
+        self.audio_window(&ctx);
         let title = match &self.current {
             Some(c) => format!(
                 "FalloutMapper — {}{}",
@@ -745,6 +756,7 @@ impl eframe::App for MapperApp {
             crate::toolbar::tools_to_string(&self.toolbar_tools),
         );
         crate::settings::set_string(KEY_DOCK, self.dock.to_json());
+        crate::settings::set_string(KEY_AUDIO, self.audio.prefs.to_json());
         crate::settings::set_string(KEY_MAPLIST, self.map_list.to_bits().to_string());
         let bits = [
             self.show_scripted,

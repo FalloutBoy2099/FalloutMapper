@@ -1,64 +1,227 @@
-//! Lecture d'ambiance sonore `.acm` de la carte active (décodage natif `fo_core::acm` → WAV temporaire).
+//! Musiques d'ambiance et bruitages `.acm` avec réglage de volume indépendant par catégorie.
 
 use crate::app::MapperApp;
-use std::path::PathBuf;
+use eframe::egui;
+use fo_core::acm::AcmAudio;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
-#[derive(Default)]
+/// Préférences audio persistées (activation et volume 0.0..=1.0 par catégorie).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct AudioPrefs {
+    pub music_enabled: bool,
+    pub music_volume: f32,
+    pub sfx_enabled: bool,
+    pub sfx_volume: f32,
+}
+
+impl Default for AudioPrefs {
+    fn default() -> Self {
+        Self {
+            music_enabled: false,
+            music_volume: 0.70,
+            sfx_enabled: true,
+            sfx_volume: 0.80,
+        }
+    }
+}
+
+impl AudioPrefs {
+    pub(crate) fn to_json(&self) -> String {
+        serde_json::to_string(self).unwrap_or_default()
+    }
+
+    pub(crate) fn from_json(s: &str) -> Self {
+        let mut p: Self = serde_json::from_str(s).unwrap_or_default();
+        p.music_volume = p.music_volume.clamp(0.0, 1.0);
+        p.sfx_volume = p.sfx_volume.clamp(0.0, 1.0);
+        p
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum AudioTab {
+    #[default]
+    Music,
+    Sfx,
+}
+
 pub(crate) struct AmbientAudio {
-    pub enabled: bool,
+    pub open: bool,
+    pub prefs: AudioPrefs,
     pub track: Option<String>,
-    child: Option<Child>,
-    temp_wav: Option<PathBuf>,
+    /// Piste musicale choisie manuellement dans la fenêtre Audio (prioritaire sur la carte tant qu'elle est active).
+    pub manual_track: Option<String>,
+    music_pcm: Option<AcmAudio>,
+    applied_music_vol: f32,
+    music_child: Option<Child>,
+    music_wav: Option<PathBuf>,
+    sfx_child: Option<Child>,
+    sfx_wav: Option<PathBuf>,
+    last_sfx: Option<String>,
+    tab: AudioTab,
+    filter: String,
+    music_list: Option<Vec<String>>,
+    sfx_list: Option<Vec<String>>,
+}
+
+impl Default for AmbientAudio {
+    fn default() -> Self {
+        Self {
+            open: false,
+            prefs: AudioPrefs::default(),
+            track: None,
+            manual_track: None,
+            music_pcm: None,
+            applied_music_vol: -1.0,
+            music_child: None,
+            music_wav: None,
+            sfx_child: None,
+            sfx_wav: None,
+            last_sfx: None,
+            tab: AudioTab::Music,
+            filter: String::new(),
+            music_list: None,
+            sfx_list: None,
+        }
+    }
 }
 
 impl Drop for AmbientAudio {
     fn drop(&mut self) {
-        self.stop();
+        self.stop_music();
+        self.stop_sfx();
     }
 }
 
 impl AmbientAudio {
-    pub(crate) fn stop(&mut self) {
-        if let Some(mut c) = self.child.take() {
+    pub(crate) fn invalidate_lists(&mut self) {
+        self.music_list = None;
+        self.sfx_list = None;
+    }
+
+    pub(crate) fn stop_music(&mut self) {
+        if let Some(mut c) = self.music_child.take() {
             let _ = c.kill();
             let _ = c.wait();
         }
-        if let Some(p) = self.temp_wav.take() {
+        if let Some(p) = self.music_wav.take() {
             let _ = std::fs::remove_file(p);
         }
         self.track = None;
+        self.music_pcm = None;
+        self.applied_music_vol = -1.0;
     }
 
-    pub(crate) fn play_wav_loop(&mut self, track_name: String, wav_bytes: &[u8]) -> Result<(), String> {
-        self.stop();
-        let id = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let wav_path = std::env::temp_dir().join(format!(
-            "fallout_mapper_bgm_{}_{id}.wav",
-            std::process::id()
-        ));
-        std::fs::write(&wav_path, wav_bytes).map_err(|e| e.to_string())?;
-        let child = spawn_wav_player(&wav_path)?;
-        self.child = Some(child);
-        self.temp_wav = Some(wav_path);
+    pub(crate) fn stop_sfx(&mut self) {
+        if let Some(mut c) = self.sfx_child.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        if let Some(p) = self.sfx_wav.take() {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+
+    fn restart_music_with_volume(&mut self) -> Result<(), String> {
+        let Some(pcm) = self.music_pcm.as_ref() else {
+            return Ok(());
+        };
+        if let Some(mut c) = self.music_child.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        if let Some(p) = self.music_wav.take() {
+            let _ = std::fs::remove_file(p);
+        }
+        let vol = self.prefs.music_volume.clamp(0.0, 1.0);
+        if vol <= 0.001 {
+            self.applied_music_vol = vol;
+            return Ok(());
+        }
+        let wav = pcm.to_wav_bytes_scaled(vol);
+        let path = temp_wav_path("bgm");
+        std::fs::write(&path, &wav).map_err(|e| e.to_string())?;
+        let child = spawn_wav_player(&path, true)?;
+        self.music_child = Some(child);
+        self.music_wav = Some(path);
+        self.applied_music_vol = vol;
+        Ok(())
+    }
+
+    pub(crate) fn play_music_pcm(&mut self, track_name: String, pcm: AcmAudio) -> Result<(), String> {
+        self.stop_music();
         self.track = Some(track_name);
+        self.music_pcm = Some(pcm);
+        self.restart_music_with_volume()
+    }
+
+    pub(crate) fn play_sfx_pcm(&mut self, name: String, pcm: &AcmAudio) -> Result<(), String> {
+        self.stop_sfx();
+        let vol = self.prefs.sfx_volume.clamp(0.0, 1.0);
+        if vol <= 0.001 {
+            self.last_sfx = Some(name);
+            return Ok(());
+        }
+        let wav = pcm.to_wav_bytes_scaled(vol);
+        let path = temp_wav_path("sfx");
+        std::fs::write(&path, &wav).map_err(|e| e.to_string())?;
+        let child = spawn_wav_player(&path, false)?;
+        self.sfx_child = Some(child);
+        self.sfx_wav = Some(path);
+        self.last_sfx = Some(name);
         Ok(())
     }
 }
 
+fn temp_wav_path(tag: &str) -> PathBuf {
+    let id = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    std::env::temp_dir().join(format!(
+        "fallout_mapper_{tag}_{}_{id}.wav",
+        std::process::id()
+    ))
+}
+
+fn is_headless_test() -> bool {
+    std::env::var_os("FO_SHOT").is_some()
+        || std::env::var_os("FO_SELFTEST").is_some()
+        || std::env::var_os("FO_HIDDEN").is_some()
+}
+
+fn safe_stem(raw: &str) -> Option<&str> {
+    let stem = raw.trim().trim_end_matches(".acm").trim_end_matches(".ACM");
+    if stem.is_empty() || stem.contains('/') || stem.contains('\\') || stem.contains("..") {
+        None
+    } else {
+        Some(stem)
+    }
+}
+
 #[cfg(windows)]
-fn spawn_wav_player(wav_path: &std::path::Path) -> Result<Child, String> {
+fn spawn_wav_player(wav_path: &Path, looping: bool) -> Result<Child, String> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let escaped = wav_path.display().to_string().replace('\'', "''");
-    let script = format!(
-        "$p = New-Object System.Media.SoundPlayer '{escaped}'; $p.PlayLooping(); Start-Sleep -Seconds 86400"
-    );
+    let script = if looping {
+        format!(
+            "$p = New-Object System.Media.SoundPlayer '{escaped}'; $p.PlayLooping(); Start-Sleep -Seconds 86400"
+        )
+    } else {
+        format!("$p = New-Object System.Media.SoundPlayer '{escaped}'; $p.PlaySync()")
+    };
     Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &script])
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            &script,
+        ])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -68,7 +231,7 @@ fn spawn_wav_player(wav_path: &std::path::Path) -> Result<Child, String> {
 }
 
 #[cfg(target_os = "macos")]
-fn spawn_wav_player(wav_path: &std::path::Path) -> Result<Child, String> {
+fn spawn_wav_player(wav_path: &Path, _looping: bool) -> Result<Child, String> {
     Command::new("afplay")
         .arg(wav_path)
         .stdin(Stdio::null())
@@ -79,7 +242,7 @@ fn spawn_wav_player(wav_path: &std::path::Path) -> Result<Child, String> {
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
-fn spawn_wav_player(wav_path: &std::path::Path) -> Result<Child, String> {
+fn spawn_wav_player(wav_path: &Path, _looping: bool) -> Result<Child, String> {
     Command::new("aplay")
         .args(["-q"])
         .arg(wav_path)
@@ -116,81 +279,275 @@ fn map_music_name(game: &fo_core::GameData, map_file: &str) -> Option<String> {
     None
 }
 
+fn read_acm_bytes(game: &fo_core::GameData, subdir: &str, stem: &str) -> Option<Vec<u8>> {
+    let candidates = [
+        format!("sound/{subdir}/{stem}.acm"),
+        format!("data/sound/{subdir}/{stem}.acm"),
+    ];
+    candidates
+        .iter()
+        .find_map(|p| game.read(p).ok())
+        .or_else(|| {
+            std::fs::read(game.root.join(format!("data/sound/{subdir}/{stem}.acm"))).ok()
+        })
+        .or_else(|| std::fs::read(game.root.join(format!("sound/{subdir}/{stem}.acm"))).ok())
+}
+
+fn list_acm_files(game: &fo_core::GameData, subdir: &str) -> Vec<String> {
+    let mut names: Vec<String> = game
+        .vfs()
+        .list(&format!("sound/{subdir}"))
+        .into_iter()
+        .filter(|e| !e.is_dir && e.name.to_ascii_lowercase().ends_with(".acm"))
+        .map(|e| e.name)
+        .collect();
+    for root_rel in [
+        format!("data/sound/{subdir}"),
+        format!("sound/{subdir}"),
+    ] {
+        if let Ok(rd) = std::fs::read_dir(game.root.join(root_rel)) {
+            for ent in rd.flatten() {
+                if let Some(name) = ent.file_name().to_str()
+                    && name.to_ascii_lowercase().ends_with(".acm")
+                {
+                    names.push(name.to_ascii_lowercase());
+                }
+            }
+        }
+    }
+    names.sort_unstable();
+    names.dedup();
+    names
+}
+
 impl MapperApp {
-    /// Synchronise la lecture d'ambiance `.acm` avec la carte ouverte et l'option utilisateur.
+    /// Synchronise la lecture d'ambiance `.acm` avec la carte ouverte, le choix manuel et le volume.
     pub(crate) fn sync_ambient_audio(&mut self) {
-        if !self.audio.enabled
-            || std::env::var_os("FO_SHOT").is_some()
-            || std::env::var_os("FO_SELFTEST").is_some()
-            || std::env::var_os("FO_HIDDEN").is_some()
-        {
+        if !self.audio.prefs.music_enabled || is_headless_test() {
             if self.audio.track.is_some() {
-                self.audio.stop();
+                self.audio.stop_music();
             }
             return;
         }
-        let Some(cur) = &self.current else {
-            self.audio.stop();
-            return;
-        };
         let Some(g) = &self.game else {
             return;
         };
-        let Some(music) = map_music_name(&g.data, &cur.file) else {
+        let wanted = self.audio.manual_track.clone().or_else(|| {
+            let cur = self.current.as_ref()?;
+            map_music_name(&g.data, &cur.file)
+        });
+        let Some(music) = wanted else {
             if self.audio.track.is_some() {
-                self.audio.stop();
+                self.audio.stop_music();
             }
             return;
         };
         if self.audio.track.as_deref() == Some(music.as_str()) {
+            if (self.audio.applied_music_vol - self.audio.prefs.music_volume).abs() > 0.01
+                && let Err(e) = self.audio.restart_music_with_volume()
+            {
+                self.status = format!("Erreur volume musique : {e}");
+            }
             return;
         }
-        let stem = music.trim_end_matches(".acm").trim_end_matches(".ACM");
-        if stem.is_empty()
-            || stem.contains('/')
-            || stem.contains('\\')
-            || stem.contains("..")
-        {
-            self.audio.stop();
-            return;
-        }
-        let candidates = [
-            format!("sound/music/{stem}.acm"),
-            format!("data/sound/music/{stem}.acm"),
-        ];
-        let bytes = candidates
-            .iter()
-            .find_map(|p| g.data.read(p).ok())
-            .or_else(|| {
-                std::fs::read(g.data.root.join(format!("data/sound/music/{stem}.acm"))).ok()
-            })
-            .or_else(|| std::fs::read(g.data.root.join(format!("sound/music/{stem}.acm"))).ok());
-        let Some(bytes) = bytes else {
-            self.audio.stop();
-            self.status = format!("Ambiance introuvable : {stem}.acm");
+        let Some(stem) = safe_stem(&music) else {
+            self.audio.stop_music();
             return;
         };
-        match fo_core::acm::AcmAudio::decode(&bytes) {
+        let Some(bytes) = read_acm_bytes(&g.data, "music", stem) else {
+            self.audio.stop_music();
+            self.status = format!("Musique introuvable : {stem}.acm");
+            return;
+        };
+        match AcmAudio::decode(&bytes) {
             Ok(decoded) => {
-                let wav = decoded.to_wav_bytes();
-                match self.audio.play_wav_loop(music.clone(), &wav) {
+                let info = decoded.info;
+                match self.audio.play_music_pcm(music.clone(), decoded) {
                     Ok(()) => {
                         self.status = format!(
-                            "Ambiance : {stem}.acm ({} Hz, {:.0} s)",
-                            decoded.info.sample_rate,
-                            decoded.info.duration_secs()
+                            "Musique : {stem}.acm ({} Hz, {:.0} s, vol. {:.0} %)",
+                            info.sample_rate,
+                            info.duration_secs(),
+                            self.audio.prefs.music_volume * 100.0
                         );
                     }
                     Err(e) => {
-                        self.audio.enabled = false;
-                        self.status = format!("Erreur lecture audio : {e}");
+                        self.audio.prefs.music_enabled = false;
+                        self.status = format!("Erreur lecture musique : {e}");
                     }
                 }
             }
             Err(e) => {
-                self.audio.stop();
+                self.audio.stop_music();
                 self.status = format!("Erreur décodage {stem}.acm : {e}");
             }
+        }
+    }
+
+    /// Joue un bruitage `.acm` (depuis `sound/sfx/`) au volume configuré pour les bruitages.
+    pub(crate) fn play_sfx(&mut self, name: &str) {
+        if !self.audio.prefs.sfx_enabled || is_headless_test() {
+            return;
+        }
+        let Some(g) = &self.game else { return };
+        let Some(stem) = safe_stem(name) else { return };
+        let Some(bytes) = read_acm_bytes(&g.data, "sfx", stem) else {
+            self.status = format!("Bruitage introuvable : {stem}.acm");
+            return;
+        };
+        match AcmAudio::decode(&bytes) {
+            Ok(decoded) => {
+                if let Err(e) = self.audio.play_sfx_pcm(stem.to_string(), &decoded) {
+                    self.status = format!("Erreur lecture bruitage : {e}");
+                } else {
+                    self.status = format!(
+                        "Bruitage : {stem}.acm ({:.1} s, vol. {:.0} %)",
+                        decoded.info.duration_secs(),
+                        self.audio.prefs.sfx_volume * 100.0
+                    );
+                }
+            }
+            Err(e) => self.status = format!("Erreur décodage {stem}.acm : {e}"),
+        }
+    }
+
+    /// Fenêtre « Audio (musiques & bruitages) » : volumes par catégorie et navigateur des pistes `.acm`.
+    pub(crate) fn audio_window(&mut self, ctx: &egui::Context) {
+        if !self.audio.open {
+            return;
+        }
+        if let Some(g) = &self.game {
+            if self.audio.music_list.is_none() {
+                self.audio.music_list = Some(list_acm_files(&g.data, "music"));
+            }
+            if self.audio.sfx_list.is_none() {
+                self.audio.sfx_list = Some(list_acm_files(&g.data, "sfx"));
+            }
+        }
+        let mut open = self.audio.open;
+        let mut play_music: Option<String> = None;
+        let mut play_sfx: Option<String> = None;
+        let mut stop_all = false;
+        let mut follow_map = false;
+
+        egui::Window::new("Audio (musiques & bruitages)")
+            .open(&mut open)
+            .resizable(true)
+            .default_width(420.0)
+            .default_height(460.0)
+            .show(ctx, |ui| {
+                egui::Grid::new("audio_mix_grid")
+                    .num_columns(2)
+                    .spacing([10.0, 6.0])
+                    .show(ui, |ui| {
+                        ui.checkbox(&mut self.audio.prefs.music_enabled, "Musique d'ambiance");
+                        ui.add(
+                            egui::Slider::new(&mut self.audio.prefs.music_volume, 0.0..=1.0)
+                                .custom_formatter(|v, _| format!("{:.0} %", v * 100.0)),
+                        );
+                        ui.end_row();
+                        ui.checkbox(&mut self.audio.prefs.sfx_enabled, "Bruitages (SFX)");
+                        ui.add(
+                            egui::Slider::new(&mut self.audio.prefs.sfx_volume, 0.0..=1.0)
+                                .custom_formatter(|v, _| format!("{:.0} %", v * 100.0)),
+                        );
+                        ui.end_row();
+                    });
+
+                ui.horizontal(|ui| {
+                    let cur_label = self
+                        .audio
+                        .track
+                        .as_deref()
+                        .unwrap_or("aucune piste active");
+                    ui.weak(format!("En cours : {cur_label}"));
+                    if self.audio.manual_track.is_some()
+                        && ui.small_button("Suivre la carte").clicked()
+                    {
+                        follow_map = true;
+                    }
+                    if (self.audio.track.is_some() || self.audio.last_sfx.is_some())
+                        && ui.small_button("Arrêter").clicked()
+                    {
+                        stop_all = true;
+                    }
+                });
+
+                ui.separator();
+                ui.horizontal(|ui| {
+                    let m_n = self.audio.music_list.as_ref().map_or(0, Vec::len);
+                    let s_n = self.audio.sfx_list.as_ref().map_or(0, Vec::len);
+                    ui.selectable_value(
+                        &mut self.audio.tab,
+                        AudioTab::Music,
+                        format!("Musiques ({m_n})"),
+                    );
+                    ui.selectable_value(
+                        &mut self.audio.tab,
+                        AudioTab::Sfx,
+                        format!("Bruitages ({s_n})"),
+                    );
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.audio.filter)
+                            .hint_text("Filtrer…")
+                            .desired_width(140.0),
+                    );
+                });
+
+                let needle = self.audio.filter.trim().to_ascii_lowercase();
+                let list = match self.audio.tab {
+                    AudioTab::Music => self.audio.music_list.as_deref().unwrap_or(&[]),
+                    AudioTab::Sfx => self.audio.sfx_list.as_deref().unwrap_or(&[]),
+                };
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        let mut shown = 0usize;
+                        for file in list {
+                            if !needle.is_empty() && !file.to_ascii_lowercase().contains(&needle) {
+                                continue;
+                            }
+                            shown += 1;
+                            let is_playing = self.audio.tab == AudioTab::Music
+                                && self.audio.track.as_deref().is_some_and(|t| {
+                                    t.trim_end_matches(".acm")
+                                        .eq_ignore_ascii_case(file.trim_end_matches(".acm"))
+                                });
+                            if ui
+                                .selectable_label(is_playing, format!("▶  {file}"))
+                                .clicked()
+                            {
+                                match self.audio.tab {
+                                    AudioTab::Music => play_music = Some(file.clone()),
+                                    AudioTab::Sfx => play_sfx = Some(file.clone()),
+                                }
+                            }
+                        }
+                        if shown == 0 {
+                            ui.weak("Aucun fichier .acm trouvé dans cette catégorie.");
+                        }
+                    });
+            });
+
+        self.audio.open = open;
+        if follow_map {
+            self.audio.manual_track = None;
+            self.audio.stop_music();
+        }
+        if stop_all {
+            self.audio.manual_track = None;
+            self.audio.prefs.music_enabled = false;
+            self.audio.stop_music();
+            self.audio.stop_sfx();
+        }
+        if let Some(track) = play_music {
+            self.audio.prefs.music_enabled = true;
+            self.audio.manual_track = Some(track);
+            self.sync_ambient_audio();
+        }
+        if let Some(sfx) = play_sfx {
+            self.audio.prefs.sfx_enabled = true;
+            self.play_sfx(&sfx);
         }
     }
 }
@@ -198,6 +555,22 @@ impl MapperApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn audio_prefs_round_trip_and_clamp() {
+        let p = AudioPrefs {
+            music_enabled: true,
+            music_volume: 0.45,
+            sfx_enabled: false,
+            sfx_volume: 0.9,
+        };
+        assert_eq!(AudioPrefs::from_json(&p.to_json()), p);
+        let bad = AudioPrefs::from_json(
+            r#"{"music_enabled":true,"music_volume":2.5,"sfx_enabled":true,"sfx_volume":-0.5}"#,
+        );
+        assert_eq!(bad.music_volume, 1.0);
+        assert_eq!(bad.sfx_volume, 0.0);
+    }
 
     #[test]
     fn map_music_name_reads_matching_section() {
