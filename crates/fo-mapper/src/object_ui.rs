@@ -2,9 +2,25 @@
 
 use crate::app::MapperApp;
 use eframe::egui::{self, Color32};
+use fo_core::formats::{item_kind, scenery_kind};
 use fo_core::map::{FLAG_LABELS, SCRIPT_TYPE_CRITTER, SCRIPT_TYPE_SPATIAL, word};
 use fo_core::{MapObject, ObjectType, geom};
 use fo_scene::ObjectRef;
+
+/// Décode la destination d'un escalier ou d'une échelle (`extra[0]`) en `(élévation 0..=2, hexagone 0..39999)`.
+fn decode_stair_dest(raw: i32) -> (i32, i32) {
+    let u = raw as u32;
+    let elev = ((u >> 29) & 0x3).min(2) as i32;
+    let hex = (u & 0x03FF_FFFF).min(geom::HEX_COUNT - 1) as i32;
+    (elev, hex)
+}
+
+/// Encode `(élévation, hexagone)` selon la convention moteur Fallout 2 (`élévation << 29 | 3 << 26 | hex`).
+fn encode_stair_dest(elev: i32, hex: i32) -> i32 {
+    let e = (elev.clamp(0, 2) as u32) << 29;
+    let h = (hex.clamp(0, geom::HEX_COUNT as i32 - 1) as u32) & 0x03FF_FFFF;
+    (e | (3 << 26) | h) as i32
+}
 
 /// Nombre maximal de résultats montrés par un sélecteur filtré.
 const PICKER_RESULTS: usize = 10;
@@ -40,6 +56,206 @@ impl MapperApp {
             .as_ref()
             .map(|g| g.data.list("scripts/scripts.lst").iter().cloned().collect())
             .unwrap_or_default()
+    }
+
+    // ---------------------------------------------------------------- propriétés spécifiques par type d'objet
+
+    /// Édite les champs fins propres au sous-type de l'objet (`MapObject::extra`) :
+    /// armes (munitions/PID), munitions, divers (charges), clés (key_code), portes (traversable),
+    /// escaliers/échelles (élévation/hex/carte cible), ascenseurs (type/niveau) et créatures (PV, PA, IA, équipe, rad, poison).
+    pub(crate) fn specific_properties_editor(&mut self, ui: &mut egui::Ui, r: ObjectRef) {
+        let Some(o) = self.object(r).cloned() else {
+            return;
+        };
+        let Some(ty) = o.object_type() else { return };
+        let (e, i) = (r.elevation as usize, r.index as usize);
+        let mut extra = o.extra.clone();
+        let mut changed = false;
+
+        match ty {
+            ObjectType::Item => match o.subtype {
+                item_kind::WEAPON if extra.len() >= 2 => {
+                    let ammo_name = (extra[1] > 0)
+                        .then(|| self.proto_name(extra[1] as u32))
+                        .flatten();
+                    ui.collapsing("Arme (munitions)", |ui| {
+                        egui::Grid::new("extra_weapon").num_columns(2).show(ui, |ui| {
+                            ui.label("Munitions chargées");
+                            changed |= ui
+                                .add(crate::stepper::Stepper::new(&mut extra[0]).range(0..=9999))
+                                .changed();
+                            ui.end_row();
+                            ui.label("PID munitions (-1 = aucune)");
+                            changed |= ui
+                                .add(crate::stepper::Stepper::new(&mut extra[1]).range(-1..=0x00FF_FFFF))
+                                .changed();
+                            ui.end_row();
+                        });
+                        if let Some(n) = ammo_name {
+                            ui.weak(format!("Munition : {n}"));
+                        }
+                    });
+                }
+                item_kind::AMMO if !extra.is_empty() => {
+                    ui.collapsing("Munitions", |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label("Quantité dans le chargeur");
+                            changed |= ui
+                                .add(crate::stepper::Stepper::new(&mut extra[0]).range(0..=9999))
+                                .changed();
+                        });
+                    });
+                }
+                item_kind::MISC if !extra.is_empty() => {
+                    ui.collapsing("Objet divers (charges)", |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label("Charges");
+                            changed |= ui
+                                .add(crate::stepper::Stepper::new(&mut extra[0]).range(0..=9999))
+                                .changed();
+                        });
+                    });
+                }
+                item_kind::KEY if !extra.is_empty() => {
+                    ui.collapsing("Clé", |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label("Code de clé (key_code)");
+                            changed |= ui
+                                .add(crate::stepper::Stepper::new(&mut extra[0]).range(-1..=99_999))
+                                .changed();
+                        });
+                    });
+                }
+                _ => return,
+            },
+            ObjectType::Scenery => match o.subtype {
+                scenery_kind::DOOR if !extra.is_empty() => {
+                    ui.collapsing("Porte", |ui| {
+                        let mut walk_thru = extra[0] != 0;
+                        if ui
+                            .checkbox(&mut walk_thru, "Ouverte / traversable (walk_thru)")
+                            .changed()
+                        {
+                            extra[0] = if walk_thru { 0x0F } else { 0 };
+                            changed = true;
+                        }
+                        ui.horizontal(|ui| {
+                            ui.label("Drapeau brut");
+                            changed |= ui
+                                .add(crate::stepper::Stepper::new(&mut extra[0]).range(0..=255))
+                                .changed();
+                        });
+                    });
+                }
+                scenery_kind::STAIRS
+                | scenery_kind::LADDER_BOTTOM
+                | scenery_kind::LADDER_TOP
+                    if !extra.is_empty() =>
+                {
+                    let title = if o.subtype == scenery_kind::STAIRS {
+                        "Escalier (destination)"
+                    } else {
+                        "Échelle (destination)"
+                    };
+                    let (mut dest_elev, mut dest_hex) = decode_stair_dest(extra[0]);
+                    let mut dest_changed = false;
+                    ui.collapsing(title, |ui| {
+                        egui::Grid::new("extra_stairs").num_columns(2).show(ui, |ui| {
+                            ui.label("Élévation cible");
+                            dest_changed |= ui
+                                .add(crate::stepper::Stepper::new(&mut dest_elev).range(0..=2))
+                                .changed();
+                            ui.end_row();
+                            ui.label("Hexagone cible");
+                            dest_changed |= ui
+                                .add(
+                                    crate::stepper::Stepper::new(&mut dest_hex)
+                                        .range(0..=(geom::HEX_COUNT as i32 - 1)),
+                                )
+                                .changed();
+                            ui.end_row();
+                            if extra.len() >= 2 {
+                                ui.label("Carte cible (-1 = même)");
+                                changed |= ui
+                                    .add(
+                                        crate::stepper::Stepper::new(&mut extra[1]).range(-1..=512),
+                                    )
+                                    .changed();
+                                ui.end_row();
+                            }
+                        });
+                    });
+                    if dest_changed {
+                        extra[0] = encode_stair_dest(dest_elev, dest_hex);
+                        changed = true;
+                    }
+                }
+                scenery_kind::ELEVATOR if extra.len() >= 2 => {
+                    ui.collapsing("Ascenseur", |ui| {
+                        egui::Grid::new("extra_elev").num_columns(2).show(ui, |ui| {
+                            ui.label("Type d'ascenseur");
+                            changed |= ui
+                                .add(crate::stepper::Stepper::new(&mut extra[0]).range(0..=32))
+                                .changed();
+                            ui.end_row();
+                            ui.label("Niveau actuel");
+                            changed |= ui
+                                .add(crate::stepper::Stepper::new(&mut extra[1]).range(0..=16))
+                                .changed();
+                            ui.end_row();
+                        });
+                    });
+                }
+                _ => return,
+            },
+            ObjectType::Critter if extra.len() >= 10 => {
+                ui.collapsing("Créature (combat, IA, équipe)", |ui| {
+                    egui::Grid::new("extra_critter").num_columns(2).show(ui, |ui| {
+                        ui.label("Points de vie (PV)");
+                        changed |= ui
+                            .add(crate::stepper::Stepper::new(&mut extra[7]).range(0..=9999))
+                            .changed();
+                        ui.end_row();
+                        ui.label("Points d'action (PA)");
+                        changed |= ui
+                            .add(crate::stepper::Stepper::new(&mut extra[2]).range(0..=99))
+                            .changed();
+                        ui.end_row();
+                        ui.label("Équipe (team)");
+                        changed |= ui
+                            .add(crate::stepper::Stepper::new(&mut extra[5]).range(0..=255))
+                            .changed();
+                        ui.end_row();
+                        ui.label("Paquet IA");
+                        changed |= ui
+                            .add(crate::stepper::Stepper::new(&mut extra[4]).range(0..=512))
+                            .changed();
+                        ui.end_row();
+                        ui.label("Radiation");
+                        changed |= ui
+                            .add(crate::stepper::Stepper::new(&mut extra[8]).range(0..=9999))
+                            .changed();
+                        ui.end_row();
+                        ui.label("Poison");
+                        changed |= ui
+                            .add(crate::stepper::Stepper::new(&mut extra[9]).range(0..=9999))
+                            .changed();
+                        ui.end_row();
+                    });
+                });
+            }
+            _ => return,
+        }
+
+        if changed {
+            self.mutate(Some("object"), |m, _| {
+                let Some(o) = m.objects.get_mut(e).and_then(|v| v.get_mut(i)) else {
+                    return false;
+                };
+                o.extra = extra;
+                true
+            });
+        }
     }
 
     // ---------------------------------------------------------------- drapeaux et lumière
@@ -416,5 +632,18 @@ impl MapperApp {
     #[allow(dead_code)]
     pub(crate) fn critter_section() -> usize {
         SCRIPT_TYPE_CRITTER
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stair_destination_encoding_round_trips() {
+        for (elev, hex) in [(0, 12345), (1, 20100), (2, 39999)] {
+            let raw = encode_stair_dest(elev, hex);
+            assert_eq!(decode_stair_dest(raw), (elev, hex));
+        }
     }
 }

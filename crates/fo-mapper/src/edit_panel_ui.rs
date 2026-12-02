@@ -320,6 +320,7 @@ impl MapperApp {
                 true
             });
         }
+        self.specific_properties_editor(ui, r);
         self.flags_editor(ui, r);
         self.object_script_section(ui, r);
         self.inventory_editor(ui, r);
