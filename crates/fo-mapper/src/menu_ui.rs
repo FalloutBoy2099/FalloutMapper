@@ -171,8 +171,8 @@ impl MapperApp {
                 self.preview_menu(ui);
                 ui.separator();
                 ui.checkbox(&mut self.anim_on, crate::i18n::t("Animer la palette (eau, feu, écrans…)"));
-                ui.checkbox(&mut self.audio.prefs.music_enabled, "Musique d'ambiance (.acm)");
-                if ui.button("Audio (musiques & bruitages)…").clicked() {
+                ui.checkbox(&mut self.audio.prefs.music_enabled, crate::i18n::t("Musique d'ambiance (.acm)"));
+                if ui.button(crate::i18n::t("Audio (musiques & bruitages)…")).clicked() {
                     ui.close();
                     self.audio.open = true;
                 }

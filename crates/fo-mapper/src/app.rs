@@ -606,7 +606,7 @@ impl eframe::App for MapperApp {
         self.toolbar_window(&ctx);
         self.palette_window(&ctx);
         self.poll_loader();
-        self.sync_ambient_audio();
+        self.sync_ambient_audio(&ctx);
         self.poll_fusion_link();
         self.poll_tile_analysis(&ctx);
         self.escape_closes_window(&ctx);

@@ -1457,6 +1457,20 @@ const EN: &[(&str, &str)] = &[
     ("Prototype de bloqueur introuvable.", "Blocker prototype not found."),
     ("Seulement les cartes du dossier data/maps/ (hors archives .dat)", "Only maps in data/maps/ (excluding .dat archives)"),
     ("Outils d'édition", "Editing tools"),
+    ("Audio (musiques & bruitages)", "Audio (music & SFX)"),
+    ("Audio (musiques & bruitages)…", "Audio (music & SFX)…"),
+    ("Musique d'ambiance", "Ambient music"),
+    ("Musique d'ambiance (.acm)", "Ambient music (.acm)"),
+    ("Bruitages (SFX)", "Sound effects (SFX)"),
+    ("Arme (munitions)", "Weapon (ammo)"),
+    ("Munitions", "Ammo"),
+    ("Objet divers (charges)", "Misc item (charges)"),
+    ("Clé", "Key"),
+    ("Porte", "Door"),
+    ("Escalier (destination)", "Stairs (destination)"),
+    ("Échelle (destination)", "Ladder (destination)"),
+    ("Ascenseur", "Elevator"),
+    ("Créature (combat, IA, équipe)", "Critter (combat, AI, team)"),
 ];
 
 type Table = HashMap<&'static str, &'static str>;

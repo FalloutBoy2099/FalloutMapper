@@ -115,7 +115,10 @@ impl RoomFloors {
                 if hits.iter().any(Option::is_none) {
                     continue;
                 }
-                if hits.iter().flatten().any(|h| h.2 != hits[0].unwrap().2) {
+                let Some(first) = hits[0] else {
+                    continue;
+                };
+                if hits.iter().flatten().any(|h| h.2 != first.2) {
                     continue;
                 }
                 // Une tuile ne vote qu'une fois par FID, même près d'un angle.

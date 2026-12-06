@@ -76,7 +76,9 @@ impl EffectsFrame {
             *used = ctx.cumulative_frame_nr();
             return tex.id();
         }
-        let item = self.scene.items.last().unwrap();
+        let Some(item) = self.scene.items.last() else {
+            return egui::TextureId::default();
+        };
         let s = &item.sprite;
         let mut n = 0;
         let mut image = fo_scene::render_shaded(

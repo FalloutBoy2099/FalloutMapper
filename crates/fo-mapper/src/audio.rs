@@ -1,11 +1,13 @@
 //! Musiques d'ambiance et bruitages `.acm` avec réglage de volume indépendant par catégorie.
 
 use crate::app::MapperApp;
+use crate::i18n::t;
 use eframe::egui;
 use fo_core::acm::AcmAudio;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{self, Receiver};
 
 /// Préférences audio persistées (activation et volume 0.0..=1.0 par catégorie).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -55,6 +57,8 @@ pub(crate) struct AmbientAudio {
     pub manual_track: Option<String>,
     music_pcm: Option<AcmAudio>,
     applied_music_vol: f32,
+    loading_track: Option<String>,
+    decode_rx: Option<Receiver<(String, Result<AcmAudio, String>)>>,
     music_child: Option<Child>,
     music_wav: Option<PathBuf>,
     sfx_child: Option<Child>,
@@ -75,6 +79,8 @@ impl Default for AmbientAudio {
             manual_track: None,
             music_pcm: None,
             applied_music_vol: -1.0,
+            loading_track: None,
+            decode_rx: None,
             music_child: None,
             music_wav: None,
             sfx_child: None,
@@ -111,6 +117,8 @@ impl AmbientAudio {
         }
         self.track = None;
         self.music_pcm = None;
+        self.loading_track = None;
+        self.decode_rx = None;
         self.applied_music_vol = -1.0;
     }
 
@@ -322,9 +330,44 @@ fn list_acm_files(game: &fo_core::GameData, subdir: &str) -> Vec<String> {
 
 impl MapperApp {
     /// Synchronise la lecture d'ambiance `.acm` avec la carte ouverte, le choix manuel et le volume.
-    pub(crate) fn sync_ambient_audio(&mut self) {
+    /// Le décodage `.acm` s'exécute en arrière-plan (sans bloquer l'interface) et le volume s'applique au relâchement.
+    pub(crate) fn sync_ambient_audio(&mut self, ctx: &egui::Context) {
+        if let Some(rx) = &self.audio.decode_rx
+            && let Ok((track, result)) = rx.try_recv()
+        {
+            let still_wanted = self.audio.loading_track.as_deref() == Some(track.as_str())
+                && self.audio.prefs.music_enabled;
+            self.audio.loading_track = None;
+            self.audio.decode_rx = None;
+            if still_wanted {
+                match result {
+                    Ok(decoded) => {
+                        let info = decoded.info;
+                        match self.audio.play_music_pcm(track.clone(), decoded) {
+                            Ok(()) => {
+                                self.status = format!(
+                                    "Musique : {track} ({} Hz, {:.0} s, vol. {:.0} %)",
+                                    info.sample_rate,
+                                    info.duration_secs(),
+                                    self.audio.prefs.music_volume * 100.0
+                                );
+                            }
+                            Err(e) => {
+                                self.audio.prefs.music_enabled = false;
+                                self.status = format!("Erreur lecture musique : {e}");
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        self.audio.stop_music();
+                        self.status = e;
+                    }
+                }
+            }
+        }
+
         if !self.audio.prefs.music_enabled || is_headless_test() {
-            if self.audio.track.is_some() {
+            if self.audio.track.is_some() || self.audio.loading_track.is_some() {
                 self.audio.stop_music();
             }
             return;
@@ -337,51 +380,43 @@ impl MapperApp {
             map_music_name(&g.data, &cur.file)
         });
         let Some(music) = wanted else {
-            if self.audio.track.is_some() {
+            if self.audio.track.is_some() || self.audio.loading_track.is_some() {
                 self.audio.stop_music();
             }
             return;
         };
         if self.audio.track.as_deref() == Some(music.as_str()) {
-            if (self.audio.applied_music_vol - self.audio.prefs.music_volume).abs() > 0.01
+            let dragging = ctx.input(|i| i.pointer.primary_down());
+            if !dragging
+                && (self.audio.applied_music_vol - self.audio.prefs.music_volume).abs() > 0.01
                 && let Err(e) = self.audio.restart_music_with_volume()
             {
                 self.status = format!("Erreur volume musique : {e}");
             }
             return;
         }
-        let Some(stem) = safe_stem(&music) else {
-            self.audio.stop_music();
+        if self.audio.loading_track.as_deref() == Some(music.as_str()) {
             return;
-        };
-        let Some(bytes) = read_acm_bytes(&g.data, "music", stem) else {
-            self.audio.stop_music();
-            self.status = format!("Musique introuvable : {stem}.acm");
-            return;
-        };
-        match AcmAudio::decode(&bytes) {
-            Ok(decoded) => {
-                let info = decoded.info;
-                match self.audio.play_music_pcm(music.clone(), decoded) {
-                    Ok(()) => {
-                        self.status = format!(
-                            "Musique : {stem}.acm ({} Hz, {:.0} s, vol. {:.0} %)",
-                            info.sample_rate,
-                            info.duration_secs(),
-                            self.audio.prefs.music_volume * 100.0
-                        );
-                    }
-                    Err(e) => {
-                        self.audio.prefs.music_enabled = false;
-                        self.status = format!("Erreur lecture musique : {e}");
-                    }
-                }
-            }
-            Err(e) => {
-                self.audio.stop_music();
-                self.status = format!("Erreur décodage {stem}.acm : {e}");
-            }
         }
+        let Some(stem) = safe_stem(&music).map(str::to_string) else {
+            self.audio.stop_music();
+            return;
+        };
+        let data = g.data.clone();
+        let (tx, rx) = mpsc::channel();
+        let track_key = music.clone();
+        let repaint_ctx = ctx.clone();
+        self.audio.loading_track = Some(music);
+        self.audio.decode_rx = Some(rx);
+        std::thread::spawn(move || {
+            let res = match read_acm_bytes(&data, "music", &stem) {
+                Some(bytes) => AcmAudio::decode(&bytes)
+                    .map_err(|e| format!("Erreur décodage {stem}.acm : {e}")),
+                None => Err(format!("Musique introuvable : {stem}.acm")),
+            };
+            let _ = tx.send((track_key, res));
+            repaint_ctx.request_repaint();
+        });
     }
 
     /// Joue un bruitage `.acm` (depuis `sound/sfx/`) au volume configuré pour les bruitages.
@@ -430,7 +465,7 @@ impl MapperApp {
         let mut stop_all = false;
         let mut follow_map = false;
 
-        egui::Window::new("Audio (musiques & bruitages)")
+        egui::Window::new(t("Audio (musiques & bruitages)"))
             .open(&mut open)
             .resizable(true)
             .default_width(420.0)
@@ -440,13 +475,13 @@ impl MapperApp {
                     .num_columns(2)
                     .spacing([10.0, 6.0])
                     .show(ui, |ui| {
-                        ui.checkbox(&mut self.audio.prefs.music_enabled, "Musique d'ambiance");
+                        ui.checkbox(&mut self.audio.prefs.music_enabled, t("Musique d'ambiance"));
                         ui.add(
                             egui::Slider::new(&mut self.audio.prefs.music_volume, 0.0..=1.0)
                                 .custom_formatter(|v, _| format!("{:.0} %", v * 100.0)),
                         );
                         ui.end_row();
-                        ui.checkbox(&mut self.audio.prefs.sfx_enabled, "Bruitages (SFX)");
+                        ui.checkbox(&mut self.audio.prefs.sfx_enabled, t("Bruitages (SFX)"));
                         ui.add(
                             egui::Slider::new(&mut self.audio.prefs.sfx_volume, 0.0..=1.0)
                                 .custom_formatter(|v, _| format!("{:.0} %", v * 100.0)),
@@ -543,7 +578,7 @@ impl MapperApp {
         if let Some(track) = play_music {
             self.audio.prefs.music_enabled = true;
             self.audio.manual_track = Some(track);
-            self.sync_ambient_audio();
+            self.sync_ambient_audio(ctx);
         }
         if let Some(sfx) = play_sfx {
             self.audio.prefs.sfx_enabled = true;

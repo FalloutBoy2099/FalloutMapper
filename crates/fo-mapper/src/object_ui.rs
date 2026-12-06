@@ -78,7 +78,7 @@ impl MapperApp {
                     let ammo_name = (extra[1] > 0)
                         .then(|| self.proto_name(extra[1] as u32))
                         .flatten();
-                    ui.collapsing("Arme (munitions)", |ui| {
+                    ui.collapsing(crate::i18n::t("Arme (munitions)"), |ui| {
                         egui::Grid::new("extra_weapon").num_columns(2).show(ui, |ui| {
                             ui.label("Munitions chargées");
                             changed |= ui
@@ -97,7 +97,7 @@ impl MapperApp {
                     });
                 }
                 item_kind::AMMO if !extra.is_empty() => {
-                    ui.collapsing("Munitions", |ui| {
+                    ui.collapsing(crate::i18n::t("Munitions"), |ui| {
                         ui.horizontal(|ui| {
                             ui.label("Quantité dans le chargeur");
                             changed |= ui
@@ -107,7 +107,7 @@ impl MapperApp {
                     });
                 }
                 item_kind::MISC if !extra.is_empty() => {
-                    ui.collapsing("Objet divers (charges)", |ui| {
+                    ui.collapsing(crate::i18n::t("Objet divers (charges)"), |ui| {
                         ui.horizontal(|ui| {
                             ui.label("Charges");
                             changed |= ui
@@ -117,7 +117,7 @@ impl MapperApp {
                     });
                 }
                 item_kind::KEY if !extra.is_empty() => {
-                    ui.collapsing("Clé", |ui| {
+                    ui.collapsing(crate::i18n::t("Clé"), |ui| {
                         ui.horizontal(|ui| {
                             ui.label("Code de clé (key_code)");
                             changed |= ui
@@ -130,7 +130,7 @@ impl MapperApp {
             },
             ObjectType::Scenery => match o.subtype {
                 scenery_kind::DOOR if !extra.is_empty() => {
-                    ui.collapsing("Porte", |ui| {
+                    ui.collapsing(crate::i18n::t("Porte"), |ui| {
                         let mut walk_thru = extra[0] != 0;
                         if ui
                             .checkbox(&mut walk_thru, "Ouverte / traversable (walk_thru)")
@@ -159,7 +159,7 @@ impl MapperApp {
                     };
                     let (mut dest_elev, mut dest_hex) = decode_stair_dest(extra[0]);
                     let mut dest_changed = false;
-                    ui.collapsing(title, |ui| {
+                    ui.collapsing(crate::i18n::t(title), |ui| {
                         egui::Grid::new("extra_stairs").num_columns(2).show(ui, |ui| {
                             ui.label("Élévation cible");
                             dest_changed |= ui
@@ -191,7 +191,7 @@ impl MapperApp {
                     }
                 }
                 scenery_kind::ELEVATOR if extra.len() >= 2 => {
-                    ui.collapsing("Ascenseur", |ui| {
+                    ui.collapsing(crate::i18n::t("Ascenseur"), |ui| {
                         egui::Grid::new("extra_elev").num_columns(2).show(ui, |ui| {
                             ui.label("Type d'ascenseur");
                             changed |= ui
@@ -209,7 +209,7 @@ impl MapperApp {
                 _ => return,
             },
             ObjectType::Critter if extra.len() >= 10 => {
-                ui.collapsing("Créature (combat, IA, équipe)", |ui| {
+                ui.collapsing(crate::i18n::t("Créature (combat, IA, équipe)"), |ui| {
                     egui::Grid::new("extra_critter").num_columns(2).show(ui, |ui| {
                         ui.label("Points de vie (PV)");
                         changed |= ui
