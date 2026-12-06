@@ -118,16 +118,18 @@ fn apply_ce_starting_map(text: &str, stem: &str) -> String {
     if text.is_empty() {
         doc.preamble.clear();
     }
-    if doc.section("start").is_none() {
-        doc.sections.push(crate::ini_doc::IniSection {
+    let map_val = format!("{stem}.map");
+    if let Some(sec) = doc.section_mut("start") {
+        sec.set("map", &map_val);
+    } else {
+        let mut sec = crate::ini_doc::IniSection {
             header: "[start]".into(),
             name: "start".into(),
             lines: Vec::new(),
-        });
+        };
+        sec.set("map", &map_val);
+        doc.sections.push(sec);
     }
-    doc.section_mut("start")
-        .unwrap()
-        .set("map", &format!("{stem}.map"));
     doc.final_eol = true;
     doc.to_text()
 }

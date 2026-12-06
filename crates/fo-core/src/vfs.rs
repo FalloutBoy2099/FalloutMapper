@@ -6,9 +6,11 @@
 use crate::dat::DatArchive;
 use crate::error::{Error, Result};
 use std::collections::{BTreeMap, HashMap};
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
+use std::time::SystemTime;
 
 /// Minuscules, `/` comme séparateur, sans `.`/`..` ni `/` initial.
 pub fn normalize(path: &str) -> String {
@@ -39,15 +41,42 @@ pub trait Source: Send + Sync + std::fmt::Debug {
     fn list(&self, dir: &str) -> Vec<DirEntry>;
 }
 
-/// Dossier réel du disque.
+type DirCacheEntry = (Option<SystemTime>, HashMap<String, OsString>);
+
+/// Dossier réel du disque, avec cache de résolution insensible à la casse invalidé par mtime.
 #[derive(Debug)]
 pub struct DirSource {
     root: PathBuf,
+    dir_cache: RwLock<HashMap<PathBuf, DirCacheEntry>>,
 }
 
 impl DirSource {
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self {
+            root: root.into(),
+            dir_cache: RwLock::new(HashMap::new()),
+        }
+    }
+
+    /// Cherche `comp` (en minuscules) dans `dir` en réutilisant le cache tant que le mtime du dossier n'a pas changé.
+    fn lookup_case_insensitive(&self, dir: &Path, comp: &str) -> Option<PathBuf> {
+        let mtime = fs::metadata(dir).and_then(|m| m.modified()).ok();
+        if let Ok(cache) = self.dir_cache.read()
+            && let Some((cached_mtime, entries)) = cache.get(dir)
+            && *cached_mtime == mtime
+        {
+            return entries.get(comp).map(|name| dir.join(name));
+        }
+        let mut entries = HashMap::new();
+        for ent in fs::read_dir(dir).ok()?.flatten() {
+            let name = ent.file_name();
+            entries.insert(name.to_string_lossy().to_ascii_lowercase(), name);
+        }
+        let found = entries.get(comp).map(|name| dir.join(name));
+        if let Ok(mut cache) = self.dir_cache.write() {
+            cache.insert(dir.to_path_buf(), (mtime, entries));
+        }
+        found
     }
 
     /// Résout un chemin normalisé en chemin réel, quelle que soit la casse sur le disque.
@@ -59,11 +88,7 @@ impl DirSource {
                 cur = direct;
                 continue;
             }
-            let found = fs::read_dir(&cur)
-                .ok()?
-                .filter_map(|e| e.ok())
-                .find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(comp))?;
-            cur = found.path();
+            cur = self.lookup_case_insensitive(&cur, comp)?;
         }
         Some(cur)
     }

@@ -56,7 +56,7 @@ impl PaletteTables {
                                 .map(|c| (q[c] - rgb[i][c] as i32).pow(2))
                                 .sum::<i32>()
                         })
-                        .unwrap() as u8
+                        .unwrap_or(0) as u8
                 })
                 .collect()
         };

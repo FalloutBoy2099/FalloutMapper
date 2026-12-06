@@ -51,15 +51,13 @@ impl IniSection {
 
     /// Change la valeur d'une clé en gardant son commentaire ; l'ajoute après la dernière clé si elle manque.
     pub fn set(&mut self, key: &str, value: &str) {
-        let found = self
-            .lines
-            .iter()
-            .rposition(|l| split_line(l).is_some_and(|(k, _, _)| k.eq_ignore_ascii_case(key)));
+        let found = self.lines.iter().enumerate().rev().find_map(|(i, l)| {
+            split_line(l)
+                .filter(|(k, _, _)| k.eq_ignore_ascii_case(key))
+                .map(|(k, _, c)| (i, k.to_string(), c.to_string()))
+        });
         match found {
-            Some(i) => {
-                let (k, _, comment) = split_line(&self.lines[i])
-                    .map(|(k, v, c)| (k.to_string(), v.to_string(), c.to_string()))
-                    .unwrap();
+            Some((i, k, comment)) => {
                 let tail = if comment.is_empty() {
                     String::new()
                 } else {

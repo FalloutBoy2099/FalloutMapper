@@ -80,26 +80,26 @@ impl MapperApp {
                         .flatten();
                     ui.collapsing(crate::i18n::t("Arme (munitions)"), |ui| {
                         egui::Grid::new("extra_weapon").num_columns(2).show(ui, |ui| {
-                            ui.label("Munitions chargées");
+                            ui.label(crate::i18n::t("Munitions chargées"));
                             changed |= ui
                                 .add(crate::stepper::Stepper::new(&mut extra[0]).range(0..=9999))
                                 .changed();
                             ui.end_row();
-                            ui.label("PID munitions (-1 = aucune)");
+                            ui.label(crate::i18n::t("PID munitions (-1 = aucune)"));
                             changed |= ui
                                 .add(crate::stepper::Stepper::new(&mut extra[1]).range(-1..=0x00FF_FFFF))
                                 .changed();
                             ui.end_row();
                         });
                         if let Some(n) = ammo_name {
-                            ui.weak(format!("Munition : {n}"));
+                            ui.weak(format!("{} : {n}", crate::i18n::t("Munition")));
                         }
                     });
                 }
                 item_kind::AMMO if !extra.is_empty() => {
                     ui.collapsing(crate::i18n::t("Munitions"), |ui| {
                         ui.horizontal(|ui| {
-                            ui.label("Quantité dans le chargeur");
+                            ui.label(crate::i18n::t("Quantité dans le chargeur"));
                             changed |= ui
                                 .add(crate::stepper::Stepper::new(&mut extra[0]).range(0..=9999))
                                 .changed();
@@ -109,7 +109,7 @@ impl MapperApp {
                 item_kind::MISC if !extra.is_empty() => {
                     ui.collapsing(crate::i18n::t("Objet divers (charges)"), |ui| {
                         ui.horizontal(|ui| {
-                            ui.label("Charges");
+                            ui.label(crate::i18n::t("Charges"));
                             changed |= ui
                                 .add(crate::stepper::Stepper::new(&mut extra[0]).range(0..=9999))
                                 .changed();
@@ -119,7 +119,7 @@ impl MapperApp {
                 item_kind::KEY if !extra.is_empty() => {
                     ui.collapsing(crate::i18n::t("Clé"), |ui| {
                         ui.horizontal(|ui| {
-                            ui.label("Code de clé (key_code)");
+                            ui.label(crate::i18n::t("Code de clé (key_code)"));
                             changed |= ui
                                 .add(crate::stepper::Stepper::new(&mut extra[0]).range(-1..=99_999))
                                 .changed();
@@ -133,14 +133,17 @@ impl MapperApp {
                     ui.collapsing(crate::i18n::t("Porte"), |ui| {
                         let mut walk_thru = extra[0] != 0;
                         if ui
-                            .checkbox(&mut walk_thru, "Ouverte / traversable (walk_thru)")
+                            .checkbox(
+                                &mut walk_thru,
+                                crate::i18n::t("Ouverte / traversable (walk_thru)"),
+                            )
                             .changed()
                         {
                             extra[0] = if walk_thru { 0x0F } else { 0 };
                             changed = true;
                         }
                         ui.horizontal(|ui| {
-                            ui.label("Drapeau brut");
+                            ui.label(crate::i18n::t("Drapeau brut"));
                             changed |= ui
                                 .add(crate::stepper::Stepper::new(&mut extra[0]).range(0..=255))
                                 .changed();
@@ -161,12 +164,12 @@ impl MapperApp {
                     let mut dest_changed = false;
                     ui.collapsing(crate::i18n::t(title), |ui| {
                         egui::Grid::new("extra_stairs").num_columns(2).show(ui, |ui| {
-                            ui.label("Élévation cible");
+                            ui.label(crate::i18n::t("Élévation cible"));
                             dest_changed |= ui
                                 .add(crate::stepper::Stepper::new(&mut dest_elev).range(0..=2))
                                 .changed();
                             ui.end_row();
-                            ui.label("Hexagone cible");
+                            ui.label(crate::i18n::t("Hexagone cible"));
                             dest_changed |= ui
                                 .add(
                                     crate::stepper::Stepper::new(&mut dest_hex)
@@ -175,7 +178,7 @@ impl MapperApp {
                                 .changed();
                             ui.end_row();
                             if extra.len() >= 2 {
-                                ui.label("Carte cible (-1 = même)");
+                                ui.label(crate::i18n::t("Carte cible (-1 = même)"));
                                 changed |= ui
                                     .add(
                                         crate::stepper::Stepper::new(&mut extra[1]).range(-1..=512),
@@ -193,12 +196,12 @@ impl MapperApp {
                 scenery_kind::ELEVATOR if extra.len() >= 2 => {
                     ui.collapsing(crate::i18n::t("Ascenseur"), |ui| {
                         egui::Grid::new("extra_elev").num_columns(2).show(ui, |ui| {
-                            ui.label("Type d'ascenseur");
+                            ui.label(crate::i18n::t("Type d'ascenseur"));
                             changed |= ui
                                 .add(crate::stepper::Stepper::new(&mut extra[0]).range(0..=32))
                                 .changed();
                             ui.end_row();
-                            ui.label("Niveau actuel");
+                            ui.label(crate::i18n::t("Niveau actuel"));
                             changed |= ui
                                 .add(crate::stepper::Stepper::new(&mut extra[1]).range(0..=16))
                                 .changed();
@@ -211,32 +214,32 @@ impl MapperApp {
             ObjectType::Critter if extra.len() >= 10 => {
                 ui.collapsing(crate::i18n::t("Créature (combat, IA, équipe)"), |ui| {
                     egui::Grid::new("extra_critter").num_columns(2).show(ui, |ui| {
-                        ui.label("Points de vie (PV)");
+                        ui.label(crate::i18n::t("Points de vie (PV)"));
                         changed |= ui
                             .add(crate::stepper::Stepper::new(&mut extra[7]).range(0..=9999))
                             .changed();
                         ui.end_row();
-                        ui.label("Points d'action (PA)");
+                        ui.label(crate::i18n::t("Points d'action (PA)"));
                         changed |= ui
                             .add(crate::stepper::Stepper::new(&mut extra[2]).range(0..=99))
                             .changed();
                         ui.end_row();
-                        ui.label("Équipe (team)");
+                        ui.label(crate::i18n::t("Équipe (team)"));
                         changed |= ui
                             .add(crate::stepper::Stepper::new(&mut extra[5]).range(0..=255))
                             .changed();
                         ui.end_row();
-                        ui.label("Paquet IA");
+                        ui.label(crate::i18n::t("Paquet IA"));
                         changed |= ui
                             .add(crate::stepper::Stepper::new(&mut extra[4]).range(0..=512))
                             .changed();
                         ui.end_row();
-                        ui.label("Radiation");
+                        ui.label(crate::i18n::t("Radiation"));
                         changed |= ui
                             .add(crate::stepper::Stepper::new(&mut extra[8]).range(0..=9999))
                             .changed();
                         ui.end_row();
-                        ui.label("Poison");
+                        ui.label(crate::i18n::t("Poison"));
                         changed |= ui
                             .add(crate::stepper::Stepper::new(&mut extra[9]).range(0..=9999))
                             .changed();

@@ -61,6 +61,8 @@ pub(crate) struct AmbientAudio {
     decode_rx: Option<Receiver<(String, Result<AcmAudio, String>)>>,
     music_child: Option<Child>,
     music_wav: Option<PathBuf>,
+    sfx_loading: Option<String>,
+    sfx_decode_rx: Option<Receiver<(String, Result<AcmAudio, String>)>>,
     sfx_child: Option<Child>,
     sfx_wav: Option<PathBuf>,
     last_sfx: Option<String>,
@@ -83,6 +85,8 @@ impl Default for AmbientAudio {
             decode_rx: None,
             music_child: None,
             music_wav: None,
+            sfx_loading: None,
+            sfx_decode_rx: None,
             sfx_child: None,
             sfx_wav: None,
             last_sfx: None,
@@ -129,6 +133,20 @@ impl AmbientAudio {
         }
         if let Some(p) = self.sfx_wav.take() {
             let _ = std::fs::remove_file(p);
+        }
+        self.sfx_loading = None;
+        self.sfx_decode_rx = None;
+    }
+
+    /// Supprime le fichier WAV temporaire dès que la lecture du bruitage est terminée.
+    pub(crate) fn reap_finished_sfx(&mut self) {
+        if let Some(child) = &mut self.sfx_child
+            && matches!(child.try_wait(), Ok(Some(_)) | Err(_))
+        {
+            self.sfx_child = None;
+            if let Some(p) = self.sfx_wav.take() {
+                let _ = std::fs::remove_file(p);
+            }
         }
     }
 
@@ -332,6 +350,32 @@ impl MapperApp {
     /// Synchronise la lecture d'ambiance `.acm` avec la carte ouverte, le choix manuel et le volume.
     /// Le décodage `.acm` s'exécute en arrière-plan (sans bloquer l'interface) et le volume s'applique au relâchement.
     pub(crate) fn sync_ambient_audio(&mut self, ctx: &egui::Context) {
+        self.audio.reap_finished_sfx();
+        if let Some(rx) = &self.audio.sfx_decode_rx
+            && let Ok((stem, result)) = rx.try_recv()
+        {
+            let still_wanted = self.audio.sfx_loading.as_deref() == Some(stem.as_str())
+                && self.audio.prefs.sfx_enabled;
+            self.audio.sfx_loading = None;
+            self.audio.sfx_decode_rx = None;
+            if still_wanted {
+                match result {
+                    Ok(decoded) => {
+                        if let Err(e) = self.audio.play_sfx_pcm(stem.clone(), &decoded) {
+                            self.status = format!("Erreur lecture bruitage : {e}");
+                        } else {
+                            self.status = format!(
+                                "Bruitage : {stem}.acm ({:.1} s, vol. {:.0} %)",
+                                decoded.info.duration_secs(),
+                                self.audio.prefs.sfx_volume * 100.0
+                            );
+                        }
+                    }
+                    Err(e) => self.status = e,
+                }
+            }
+        }
+
         if let Some(rx) = &self.audio.decode_rx
             && let Ok((track, result)) = rx.try_recv()
         {
@@ -419,31 +463,30 @@ impl MapperApp {
         });
     }
 
-    /// Joue un bruitage `.acm` (depuis `sound/sfx/`) au volume configuré pour les bruitages.
-    pub(crate) fn play_sfx(&mut self, name: &str) {
+    /// Joue un bruitage `.acm` (depuis `sound/sfx/`) en arrière-plan au volume configuré.
+    pub(crate) fn play_sfx(&mut self, ctx: &egui::Context, name: &str) {
         if !self.audio.prefs.sfx_enabled || is_headless_test() {
             return;
         }
         let Some(g) = &self.game else { return };
-        let Some(stem) = safe_stem(name) else { return };
-        let Some(bytes) = read_acm_bytes(&g.data, "sfx", stem) else {
-            self.status = format!("Bruitage introuvable : {stem}.acm");
+        let Some(stem) = safe_stem(name).map(str::to_string) else {
             return;
         };
-        match AcmAudio::decode(&bytes) {
-            Ok(decoded) => {
-                if let Err(e) = self.audio.play_sfx_pcm(stem.to_string(), &decoded) {
-                    self.status = format!("Erreur lecture bruitage : {e}");
-                } else {
-                    self.status = format!(
-                        "Bruitage : {stem}.acm ({:.1} s, vol. {:.0} %)",
-                        decoded.info.duration_secs(),
-                        self.audio.prefs.sfx_volume * 100.0
-                    );
-                }
-            }
-            Err(e) => self.status = format!("Erreur décodage {stem}.acm : {e}"),
-        }
+        let data = g.data.clone();
+        let (tx, rx) = mpsc::channel();
+        let key = stem.clone();
+        let repaint_ctx = ctx.clone();
+        self.audio.sfx_loading = Some(stem.clone());
+        self.audio.sfx_decode_rx = Some(rx);
+        std::thread::spawn(move || {
+            let res = match read_acm_bytes(&data, "sfx", &stem) {
+                Some(bytes) => AcmAudio::decode(&bytes)
+                    .map_err(|e| format!("Erreur décodage {stem}.acm : {e}")),
+                None => Err(format!("Bruitage introuvable : {stem}.acm")),
+            };
+            let _ = tx.send((key, res));
+            repaint_ctx.request_repaint();
+        });
     }
 
     /// Fenêtre « Audio (musiques & bruitages) » : volumes par catégorie et navigateur des pistes `.acm`.
@@ -494,15 +537,15 @@ impl MapperApp {
                         .audio
                         .track
                         .as_deref()
-                        .unwrap_or("aucune piste active");
-                    ui.weak(format!("En cours : {cur_label}"));
+                        .unwrap_or_else(|| t("aucune piste active"));
+                    ui.weak(format!("{} : {cur_label}", t("En cours")));
                     if self.audio.manual_track.is_some()
-                        && ui.small_button("Suivre la carte").clicked()
+                        && ui.small_button(t("Suivre la carte")).clicked()
                     {
                         follow_map = true;
                     }
                     if (self.audio.track.is_some() || self.audio.last_sfx.is_some())
-                        && ui.small_button("Arrêter").clicked()
+                        && ui.small_button(t("Arrêter")).clicked()
                     {
                         stop_all = true;
                     }
@@ -515,16 +558,16 @@ impl MapperApp {
                     ui.selectable_value(
                         &mut self.audio.tab,
                         AudioTab::Music,
-                        format!("Musiques ({m_n})"),
+                        format!("{} ({m_n})", t("Musiques")),
                     );
                     ui.selectable_value(
                         &mut self.audio.tab,
                         AudioTab::Sfx,
-                        format!("Bruitages ({s_n})"),
+                        format!("{} ({s_n})", t("Bruitages")),
                     );
                     ui.add(
                         egui::TextEdit::singleline(&mut self.audio.filter)
-                            .hint_text("Filtrer…")
+                            .hint_text(t("Filtrer…"))
                             .desired_width(140.0),
                     );
                 });
@@ -559,7 +602,7 @@ impl MapperApp {
                             }
                         }
                         if shown == 0 {
-                            ui.weak("Aucun fichier .acm trouvé dans cette catégorie.");
+                            ui.weak(t("Aucun fichier .acm trouvé dans cette catégorie."));
                         }
                     });
             });
@@ -582,7 +625,7 @@ impl MapperApp {
         }
         if let Some(sfx) = play_sfx {
             self.audio.prefs.sfx_enabled = true;
-            self.play_sfx(&sfx);
+            self.play_sfx(ctx, &sfx);
         }
     }
 }
