@@ -375,6 +375,7 @@ impl MapperApp {
                 let art = Arc::new(ArtLibrary::new(data.clone()));
                 self.scripts.set_game(data.clone());
                 self.audio.invalidate_lists();
+                self.audio.manual_track = None;
                 self.audio.stop_music();
                 self.audio.stop_sfx();
                 self.game = Some(Game { data, art, maps });
@@ -394,6 +395,10 @@ impl MapperApp {
                 self.active_tab = 0;
                 self.split = None;
                 self.textures.clear();
+                self.frame_info.clear();
+                self.pid_examples = None;
+                self.procgen.cave.source_map = None;
+                self.procgen.cave_report = None;
                 self.effects = crate::effects::EffectsCache::default();
                 if let Some(name) = self.pending_map.take()
                     && self
